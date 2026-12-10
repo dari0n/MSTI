@@ -1,0 +1,199 @@
+from datetime import timedelta
+from uuid import UUID
+
+from aiogram import Bot
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+)
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.config import Settings
+from app.core.logging import get_logger
+from app.models.base import utcnow
+from app.models.system import Operation
+from app.models.telegram import Publication, PublicationHistory, TelegramChat
+from app.services.chats import publishing_globally_enabled
+
+logger = get_logger(__name__)
+
+
+def _redact(message: str, token: str | None) -> str:
+    redacted = message[:2000]
+    if token:
+        redacted = redacted.replace(token, "[REDACTED]")
+    return redacted
+
+
+def _block_reason(db_chat: TelegramChat, globally_enabled: bool) -> str | None:
+    now = utcnow()
+    if not globally_enabled:
+        return "Global publishing kill switch is active"
+    if db_chat.removed_at is not None:
+        return "Chat was removed from the whitelist"
+    if not db_chat.enabled:
+        return "Chat is disabled"
+    blocked_until = db_chat.blocked_until
+    if blocked_until is not None:
+        if blocked_until.tzinfo is None:
+            blocked_until = blocked_until.replace(tzinfo=now.tzinfo)
+        if blocked_until > now:
+            return "Chat is temporarily blocked"
+    return None
+
+
+async def deliver_publication(
+    db: AsyncSession,
+    settings: Settings,
+    publication_id,
+    *,
+    bot=None,
+) -> Publication:
+    if isinstance(publication_id, str):
+        publication_id = UUID(publication_id)
+    result = await db.execute(
+        select(Publication)
+        .where(Publication.id == publication_id)
+        .options(selectinload(Publication.chat))
+        .with_for_update()
+    )
+    publication = result.scalar_one()
+    chat = publication.chat
+    globally_enabled = await publishing_globally_enabled(db)
+    blocked_reason = _block_reason(chat, globally_enabled)
+    if blocked_reason:
+        publication.status = "BLOCKED"
+        publication.last_error = blocked_reason
+        history = PublicationHistory(
+            publication_id=publication.id,
+            attempt_number=publication.attempt_count,
+            status="BLOCKED",
+            redacted_error=blocked_reason,
+            created_at=utcnow(),
+        )
+        db.add(history)
+        await _finish_operation(db, publication, "FAILED", blocked_reason)
+        await db.commit()
+        logger.warning(
+            "telegram.publication.blocked",
+            publication_id=str(publication.id),
+            reason=blocked_reason,
+        )
+        return publication
+
+    if publication.status == "SENT":
+        return publication
+    if publication.attempt_count >= settings.publisher_max_attempts:
+        publication.status = "FAILED"
+        await _finish_operation(db, publication, "FAILED", "Maximum delivery attempts exceeded")
+        await db.commit()
+        return publication
+
+    publication.attempt_count += 1
+    publication.status = "SENDING"
+    history = PublicationHistory(
+        publication_id=publication.id,
+        attempt_number=publication.attempt_count,
+        status="SENDING",
+        created_at=utcnow(),
+    )
+    db.add(history)
+    owned_bot = bot is None
+    active_bot = bot
+    try:
+        if not settings.telegram_bot_token and active_bot is None:
+            raise RuntimeError("MAILSEC_TELEGRAM_BOT_TOKEN is not configured")
+        if active_bot is None:
+            active_bot = Bot(token=settings.telegram_bot_token)
+        message = await active_bot.send_message(
+            chat_id=chat.telegram_chat_id,
+            text=publication.payload["text"],
+        )
+        publication.status = "SENT"
+        publication.telegram_message_id = message.message_id
+        publication.sent_at = utcnow()
+        publication.last_error = None
+        history.status = "SENT"
+        history.response_metadata = {"message_id": message.message_id}
+        await _finish_operation(db, publication, "SUCCEEDED", None)
+        await db.commit()
+        logger.info(
+            "telegram.publication.sent", publication_id=str(publication.id), chat_id=str(chat.id)
+        )
+    except TelegramRetryAfter as exc:
+        publication.status = "RETRY_SCHEDULED"
+        publication.next_attempt_at = utcnow() + timedelta(seconds=exc.retry_after)
+        publication.last_error = _redact(str(exc), settings.telegram_bot_token)
+        history.status = "RETRY_SCHEDULED"
+        history.telegram_error_code = exc.error_code if hasattr(exc, "error_code") else 429
+        history.redacted_error = publication.last_error
+        await db.commit()
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        publication.status = "FAILED"
+        publication.last_error = _redact(str(exc), settings.telegram_bot_token)
+        history.status = "FAILED"
+        history.telegram_error_code = getattr(exc, "error_code", None)
+        history.redacted_error = publication.last_error
+        await _finish_operation(db, publication, "FAILED", publication.last_error)
+        await db.commit()
+    except (TelegramNetworkError, TelegramAPIError, RuntimeError) as exc:
+        is_config_error = isinstance(exc, RuntimeError)
+        publication.status = "FAILED" if is_config_error else "RETRY_SCHEDULED"
+        publication.last_error = _redact(str(exc), settings.telegram_bot_token)
+        if not is_config_error:
+            delay = min(300, 2**publication.attempt_count)
+            publication.next_attempt_at = utcnow() + timedelta(seconds=delay)
+        history.status = publication.status
+        history.telegram_error_code = getattr(exc, "error_code", None)
+        history.redacted_error = publication.last_error
+        await _finish_operation(
+            db, publication, "FAILED" if is_config_error else "RUNNING", publication.last_error
+        )
+        await db.commit()
+        logger.error(
+            "telegram.publication.failed",
+            publication_id=str(publication.id),
+            error=publication.last_error,
+        )
+    finally:
+        if owned_bot and active_bot is not None:
+            await active_bot.session.close()
+    return publication
+
+
+async def _finish_operation(
+    db: AsyncSession, publication: Publication, status: str, error: str | None
+) -> None:
+    operation = await db.scalar(
+        select(Operation).where(
+            Operation.kind == "telegram.test", Operation.result_ref == str(publication.id)
+        )
+    )
+    if operation:
+        operation.status = status
+        operation.progress = 100 if status in {"SUCCEEDED", "FAILED"} else 50
+        operation.error = error
+
+
+async def dispatch_pending(db: AsyncSession, settings: Settings) -> int:
+    now = utcnow()
+    result = await db.execute(
+        select(Publication.id)
+        .where(
+            or_(
+                Publication.status == "PENDING",
+                (Publication.status == "RETRY_SCHEDULED") & (Publication.next_attempt_at <= now),
+            )
+        )
+        .order_by(Publication.created_at)
+        .limit(settings.publisher_batch_size)
+    )
+    publication_ids = list(result.scalars().all())
+    for publication_id in publication_ids:
+        await deliver_publication(db, settings, publication_id)
+    return len(publication_ids)
