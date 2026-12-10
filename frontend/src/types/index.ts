@@ -118,3 +118,64 @@ export interface Settings {
   secret_metadata: { telegram_bot_token: { is_configured: boolean } }
   resource_version: number
 }
+
+export interface SourceHealth {
+  status: 'NEVER_RUN' | 'RUNNING' | 'HEALTHY' | 'ERROR'
+  consecutive_failures: number
+  last_started_at: string | null
+  last_success_at: string | null
+  last_error: string | null
+  next_run_at: string | null
+  item_count: number
+}
+
+export interface IntelligenceSource {
+  id: string
+  name: string
+  type: 'CISA_KEV' | 'NVD_CVE' | 'OSV'
+  base_url: string
+  enabled: boolean
+  poll_interval_seconds: number
+  config: { results_per_page?: number; cve_ids?: string[] }
+  resource_version: number
+  health: SourceHealth
+  created_at: string
+  updated_at: string
+}
+
+export interface SyncResult {
+  source_id: string
+  status: string
+  items_received: number
+  items_created: number
+  items_updated: number
+  error: string | null
+}
+
+export interface Vulnerability {
+  id: string
+  cve_id: string | null
+  title: string
+  canonical_summary: string
+  cvss_score: number | null
+  cvss_version: string | null
+  cvss_vector: string | null
+  cve_status: string | null
+  cwe_ids: string[]
+  published_at: string | null
+  last_modified_at: string | null
+  first_seen_at: string
+  last_seen_at: string
+  sources: string[]
+}
+
+export interface VulnerabilityDetail extends Vulnerability {
+  affected_products: Array<{
+    vendor: string
+    product: string
+    cpe23: string | null
+    patch_status: string
+    conditions: Record<string, unknown>
+  }>
+  snapshots_count: number
+}

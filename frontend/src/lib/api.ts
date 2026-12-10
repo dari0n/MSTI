@@ -31,7 +31,8 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    if (response.status === 401 && path !== '/auth/login') {
+    const credentialErrors = ['/auth/login', '/auth/mfa/verify', '/auth/mfa/confirm', '/auth/mfa/reset']
+    if (response.status === 401 && !credentialErrors.includes(path)) {
       window.dispatchEvent(new Event('mailsec:unauthorized'))
     }
     throw new ApiError(response.status, data.code || 'HTTP_ERROR', data.detail || data.message || 'Ошибка запроса')

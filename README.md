@@ -1,12 +1,12 @@
 # MailSec Intelligence
 
-Платформа управления security intelligence и Telegram-публикациями. Текущий релиз реализует **Phase 1 — Core Infrastructure**: защищённый вход, PostgreSQL, RBAC/MFA, whitelist получателей, durable outbox, аудит, Web UI и observability. Сбор и обогащение уязвимостей относятся к Phase 2 и здесь не имитируются.
+Платформа управления security intelligence и Telegram-публикациями. Сейчас реализованы **Phase 1 — Core Infrastructure** и первый проверяемый vertical slice **Phase 2 — Intelligence Sources**: реальные CISA KEV, NVD и OSV, нормализация CVE и Web UI ленты. Остальные connectors и аналитические этапы Phase 2 ещё не реализованы и не имитируются.
 
 ## Возможности Phase 1
 
 - FastAPI, SQLAlchemy 2, Alembic и PostgreSQL 16.
 - Argon2id, серверные сессии, HttpOnly/Secure/SameSite cookies и CSRF.
-- Обязательная TOTP MFA для администратора и одноразовые recovery codes.
+- Обязательная TOTP MFA для администратора, QR-привязка при первом входе, одноразовые recovery codes и аудируемый сброс второго фактора.
 - Permission-based RBAC; bootstrap первого администратора через CLI.
 - Telegram whitelist: чаты отключены по умолчанию, явные enable/disable, блокировка и soft delete.
 - Optimistic locking через `If-Match` и версии ресурсов.
@@ -16,6 +16,19 @@
 - Next.js + React + TypeScript + Tailwind/shadcn UI: обзор, чаты, публикации, аудит и настройки.
 - Celery worker/publisher/beat, Redis, Prometheus и Grafana.
 - Nginx reverse proxy и скрипты PostgreSQL backup/restore.
+
+## Реализованный срез Phase 2
+
+- Source registry для `CISA_KEV`, `NVD_CVE` и `OSV`: создание, редактирование, включение/выключение, ручной и автоматический сбор.
+- Официальные фиксированные endpoints, timeout 30 секунд, retry для сетевых ошибок/429/5xx, запрет redirects и лимит ответа 20 MB.
+- Зашифрованная конфигурация источника; API не возвращает `api_key`, `token` или `password`.
+- CISA KEV JSON загружается целиком. NVD CVE API 2.0 возвращает 1–100 записей, изменённых за последние 7 дней. OSV получает до 50 явно заданных CVE за синхронизацию.
+- Source items с content hash, fetch history, health/checkpoints и snapshots изменений.
+- Канонические CVE объединяются по идентификатору между источниками; сохраняются CVSS/CWE/CPE и условия affected products без искусственного заполнения отсутствующих оценок.
+- Celery Beat проверяет расписание каждые 30 секунд; зависший `RUNNING` становится доступным для повторного запуска через 10 минут.
+- Web UI **Источники** и **Уязвимости**: health, ошибки, item counts, поиск, offset pagination и карточка CVE.
+
+CVE.org, GitHub Security Advisories, generic RSS/Atom, vendor connector framework, структурированные version ranges, vendor/threat/protocol intelligence и полный источниковый history/items API относятся к следующим срезам Phase 2. Условия версий OSV пока сохраняются в `affected_products.applicability_conditions`, без отдельной таблицы version ranges и asset matching.
 
 ## Быстрый запуск в Docker
 
@@ -46,7 +59,15 @@
    docker compose exec backend python -m app.cli bootstrap-admin --email admin@example.com
    ```
 
-   Команда интерактивно запросит пароль, затем один раз покажет TOTP secret, provisioning URI и recovery codes. Добавьте secret в authenticator и сохраните recovery codes в менеджере секретов. Не передавайте пароль в аргументах командной строки.
+   Команда интерактивно запросит пароль. При первом входе Web UI покажет QR-код: отсканируйте его authenticator, подтвердите текущий TOTP и сохраните показанные один раз recovery codes. Пароль не передавайте в аргументах командной строки.
+
+   Если устройство с TOTP утеряно, администратор может сбросить второй фактор в **Настройках** с повторным вводом пароля и причины. Аварийный сброс без работающей сессии выполняется через CLI:
+
+   ```bash
+   docker compose exec backend python -m app.cli reset-mfa --email admin@example.com
+   ```
+
+   Оба способа отзывают другие сессии; CLI отзывает все сессии пользователя. После сброса новая привязка выполняется через QR-код.
 
 5. Откройте:
 

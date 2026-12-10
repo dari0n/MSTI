@@ -1,0 +1,486 @@
+import hashlib
+import json
+from datetime import timedelta
+from time import monotonic
+from uuid import UUID
+
+import httpx
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.connectors.builtin import CONNECTORS, ConnectorError
+from app.core.config import Settings
+from app.core.errors import AppError, not_found
+from app.core.security import SecretBox
+from app.models.base import utcnow
+from app.models.intelligence import (
+    AffectedProduct,
+    CVERecord,
+    Source,
+    SourceFetchHistory,
+    SourceHealth,
+    SourceItem,
+    Vulnerability,
+    VulnerabilitySnapshot,
+    VulnerabilitySource,
+)
+from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
+from app.services.audit import add_audit
+
+DEFAULT_CONFIG = {
+    "CISA_KEV": {},
+    "NVD_CVE": {"results_per_page": 20},
+    "OSV": {"cve_ids": ["CVE-2024-3094"]},
+}
+ENDPOINTS = {
+    "CISA_KEV": CONNECTORS["CISA_KEV"].endpoint,
+    "NVD_CVE": CONNECTORS["NVD_CVE"].endpoint,
+    "OSV": CONNECTORS["OSV"].endpoint,
+}
+
+
+def source_config(settings: Settings, source: Source, *, include_secret: bool = False) -> dict:
+    if not source.config_ciphertext:
+        return dict(DEFAULT_CONFIG[source.type])
+    config = json.loads(SecretBox(settings.secret_key).decrypt(source.config_ciphertext))
+    if include_secret:
+        return config
+    return {
+        key: value for key, value in config.items() if key not in {"api_key", "token", "password"}
+    }
+
+
+def source_to_out(settings: Settings, source: Source) -> SourceOut:
+    health = source.health
+    return SourceOut(
+        id=source.id,
+        name=source.name,
+        type=source.type,
+        base_url=source.base_url,
+        enabled=source.enabled,
+        poll_interval_seconds=source.poll_interval_seconds,
+        config=source_config(settings, source),
+        resource_version=source.version,
+        health={
+            "status": health.status if health else "NEVER_RUN",
+            "consecutive_failures": health.consecutive_failures if health else 0,
+            "last_started_at": health.last_started_at if health else None,
+            "last_success_at": health.last_success_at if health else None,
+            "last_error": health.last_error if health else None,
+            "next_run_at": health.next_run_at if health else None,
+            "item_count": health.item_count if health else 0,
+        },
+        created_at=source.created_at,
+        updated_at=source.updated_at,
+    )
+
+
+async def get_source(db: AsyncSession, source_id: UUID) -> Source:
+    source = await db.get(Source, source_id)
+    if source is None:
+        raise not_found("Source not found")
+    return source
+
+
+async def list_sources(db: AsyncSession, settings: Settings) -> list[SourceOut]:
+    result = await db.execute(select(Source).order_by(Source.name))
+    return [source_to_out(settings, source) for source in result.scalars().unique()]
+
+
+async def create_source(
+    db: AsyncSession, settings: Settings, payload: SourceCreate, actor_id: UUID
+) -> Source:
+    existing = await db.scalar(select(Source).where(Source.type == payload.type))
+    if existing:
+        raise AppError(
+            409, "SOURCE_EXISTS", "Source exists", "This connector is already configured"
+        )
+    config = {**DEFAULT_CONFIG[payload.type], **payload.config}
+    source = Source(
+        name=payload.name,
+        type=payload.type,
+        base_url=ENDPOINTS[payload.type],
+        enabled=payload.enabled,
+        poll_interval_seconds=payload.poll_interval_seconds,
+        config_ciphertext=SecretBox(settings.secret_key).encrypt(json.dumps(config)),
+    )
+    source.health = SourceHealth(next_run_at=utcnow())
+    db.add(source)
+    await add_audit(
+        db,
+        actor_user_id=actor_id,
+        action="source.create",
+        target_type="source",
+        target_id=str(source.id),
+        after={"name": source.name, "type": source.type, "enabled": source.enabled},
+    )
+    await db.commit()
+    await db.refresh(source)
+    return source
+
+
+async def update_source(
+    db: AsyncSession, settings: Settings, source_id: UUID, payload: SourceUpdate, actor_id: UUID
+) -> Source:
+    source = await get_source(db, source_id)
+    changes = payload.model_dump(exclude_unset=True)
+    config_update = changes.pop("config", None)
+    for field, value in changes.items():
+        setattr(source, field, value)
+    if config_update is not None:
+        allowed = {"api_key", "results_per_page", "cve_ids"}
+        if not set(config_update) <= allowed:
+            raise AppError(
+                422, "INVALID_SOURCE_CONFIG", "Invalid configuration", "Unsupported config key"
+            )
+        config = source_config(settings, source, include_secret=True)
+        config.update(config_update)
+        source.config_ciphertext = SecretBox(settings.secret_key).encrypt(json.dumps(config))
+    source.version += 1
+    await add_audit(
+        db,
+        actor_user_id=actor_id,
+        action="source.update",
+        target_type="source",
+        target_id=str(source.id),
+        after={"fields": sorted([*changes, *(["config"] if config_update is not None else [])])},
+    )
+    await db.commit()
+    await db.refresh(source)
+    return source
+
+
+async def delete_source(db: AsyncSession, source_id: UUID, actor_id: UUID, reason: str) -> None:
+    source = await get_source(db, source_id)
+    item_count = await db.scalar(
+        select(func.count()).select_from(SourceItem).where(SourceItem.source_id == source.id)
+    )
+    if item_count:
+        source.enabled = False
+        source.version += 1
+    else:
+        await db.delete(source)
+    await add_audit(
+        db,
+        actor_user_id=actor_id,
+        action="source.delete",
+        target_type="source",
+        target_id=str(source_id),
+        after={"disabled": bool(item_count)},
+        reason=reason,
+    )
+    await db.commit()
+
+
+def content_hash(record) -> str:
+    serialized = json.dumps(record.raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool, bool]:
+    digest = content_hash(record)
+    item = await db.scalar(
+        select(SourceItem).where(
+            SourceItem.source_id == source.id, SourceItem.external_id == record.external_id
+        )
+    )
+    created = item is None
+    changed = created or item.content_hash != digest
+    if item is None:
+        item = SourceItem(source_id=source.id, external_id=record.external_id, content_hash=digest)
+        db.add(item)
+    item.canonical_url = record.url
+    item.content_hash = digest
+    item.source_published_at = record.published_at
+    item.source_modified_at = record.modified_at
+    item.fetched_at = utcnow()
+    item.raw_payload = record.raw
+    item.content_text = record.summary[:100_000]
+    await db.flush()
+
+    vulnerability = await db.scalar(
+        select(Vulnerability).where(Vulnerability.normalization_key == record.cve_id)
+    )
+    if vulnerability is None:
+        vulnerability = Vulnerability(
+            record_type="CVE",
+            normalization_key=record.cve_id,
+            title=record.title,
+            canonical_summary=record.summary,
+        )
+        vulnerability.cve = CVERecord(cve_id=record.cve_id)
+        db.add(vulnerability)
+        await db.flush()
+    if source.type == "NVD_CVE" or not vulnerability.canonical_summary:
+        vulnerability.title = record.title
+        vulnerability.canonical_summary = record.summary
+    vulnerability.last_seen_at = utcnow()
+    if changed:
+        vulnerability.version += 1
+    cve = vulnerability.cve
+    for field in ("published_at", "modified_at"):
+        value = getattr(record, field)
+        target = "last_modified_at" if field == "modified_at" else field
+        if value is not None:
+            setattr(cve, target, value)
+    for field in ("cvss_score", "cvss_version", "cvss_vector", "cvss_source", "cve_status"):
+        value = getattr(record, field)
+        if value is not None:
+            setattr(cve, field, value)
+    if record.cwe_ids:
+        cve.cwe_ids = sorted(set(cve.cwe_ids or []) | set(record.cwe_ids))
+    link = await db.scalar(
+        select(VulnerabilitySource).where(
+            VulnerabilitySource.vulnerability_id == vulnerability.id,
+            VulnerabilitySource.source_item_id == item.id,
+        )
+    )
+    if link is None:
+        db.add(VulnerabilitySource(vulnerability_id=vulnerability.id, source_item_id=item.id))
+    if changed:
+        db.add(
+            VulnerabilitySnapshot(
+                vulnerability_id=vulnerability.id,
+                source_item_id=item.id,
+                content_hash=digest,
+                snapshot_json={
+                    "source_type": source.type,
+                    "external_id": record.external_id,
+                    "title": record.title,
+                    "summary": record.summary,
+                    "raw": record.raw,
+                },
+            )
+        )
+    for product in record.products:
+        vendor = str(product.get("vendor") or "")[:255]
+        name = str(product.get("product") or "")[:255]
+        cpe = str(product.get("cpe23") or "")[:1000]
+        existing = await db.scalar(
+            select(AffectedProduct).where(
+                AffectedProduct.vulnerability_id == vulnerability.id,
+                AffectedProduct.source_item_id == item.id,
+                AffectedProduct.vendor == vendor,
+                AffectedProduct.product == name,
+                AffectedProduct.cpe23 == cpe,
+            )
+        )
+        if existing is None:
+            db.add(
+                AffectedProduct(
+                    vulnerability_id=vulnerability.id,
+                    source_item_id=item.id,
+                    vendor=vendor,
+                    product=name,
+                    cpe23=cpe,
+                    applicability_conditions=product.get("conditions") or {},
+                )
+            )
+        else:
+            existing.applicability_conditions = product.get("conditions") or {}
+    return created, changed and not created
+
+
+async def sync_source(
+    db: AsyncSession, settings: Settings, source_id: UUID, actor_id: UUID | None = None
+) -> SyncResult:
+    source = await get_source(db, source_id)
+    started = utcnow()
+    timer = monotonic()
+    if source.health is None:
+        source.health = SourceHealth()
+    source.health.last_started_at = started
+    source.health.status = "RUNNING"
+    await db.commit()
+    history = SourceFetchHistory(source_id=source.id, status="RUNNING", started_at=started)
+    db.add(history)
+    await db.commit()
+    created = updated = received = 0
+    error = None
+    http_status = None
+    try:
+        config = source_config(settings, source, include_secret=True)
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0),
+            follow_redirects=False,
+            headers={"User-Agent": "MailSec-Intelligence/2.0", "Accept": "application/json"},
+        ) as client:
+            records, http_status, headers = await CONNECTORS[source.type].fetch(
+                client, config, source.health.checkpoint
+            )
+        for record in records:
+            was_created, was_updated = await ingest_record(db, source, record)
+            created += int(was_created)
+            updated += int(was_updated)
+        received = len(records)
+        source.health.status = "HEALTHY"
+        source.health.consecutive_failures = 0
+        source.health.last_success_at = utcnow()
+        source.health.last_error = None
+        source.health.item_count = await db.scalar(
+            select(func.count()).select_from(SourceItem).where(SourceItem.source_id == source.id)
+        )
+        source.health.next_run_at = utcnow() + timedelta(seconds=source.poll_interval_seconds)
+        if headers.get("etag"):
+            source.health.checkpoint = {"etag": headers["etag"][:255]}
+        history.status = "SUCCEEDED"
+    except Exception as exc:
+        await db.rollback()
+        source = await get_source(db, source_id)
+        history = await db.scalar(
+            select(SourceFetchHistory)
+            .where(SourceFetchHistory.source_id == source.id)
+            .order_by(SourceFetchHistory.started_at.desc())
+        )
+        error = (
+            str(exc)[:1000]
+            if isinstance(exc, ConnectorError)
+            else f"{type(exc).__name__}: {str(exc)[:700]}"
+        )
+        source.health.status = "ERROR"
+        source.health.consecutive_failures += 1
+        source.health.last_error = error
+        source.health.next_run_at = utcnow() + timedelta(
+            seconds=min(source.poll_interval_seconds, 300)
+        )
+        history.status = "FAILED"
+        history.error = error
+    history.http_status = http_status
+    history.items_received = received
+    history.items_created = created
+    history.items_updated = updated
+    history.duration_ms = int((monotonic() - timer) * 1000)
+    history.finished_at = utcnow()
+    await add_audit(
+        db,
+        actor_user_id=actor_id,
+        actor_type="USER" if actor_id else "SYSTEM",
+        action="source.sync",
+        target_type="source",
+        target_id=str(source.id),
+        after={
+            "status": history.status,
+            "received": received,
+            "created": created,
+            "updated": updated,
+        },
+        reason=error,
+    )
+    await db.commit()
+    return SyncResult(
+        source_id=source.id,
+        status=history.status,
+        items_received=received,
+        items_created=created,
+        items_updated=updated,
+        error=error,
+    )
+
+
+async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
+    now = utcnow()
+    stale_before = now - timedelta(minutes=10)
+    result = await db.execute(
+        select(Source)
+        .join(Source.health)
+        .where(
+            Source.enabled.is_(True),
+            or_(
+                SourceHealth.status != "RUNNING",
+                (SourceHealth.status == "RUNNING")
+                & or_(
+                    SourceHealth.last_started_at.is_(None),
+                    SourceHealth.last_started_at < stale_before,
+                ),
+            ),
+            or_(SourceHealth.next_run_at.is_(None), SourceHealth.next_run_at <= now),
+        )
+    )
+    due = list(result.scalars().unique())
+    for source in due:
+        await sync_source(db, settings, source.id)
+    return len(due)
+
+
+async def list_vulnerabilities(db: AsyncSession, limit: int, offset: int, query: str | None):
+    filters = []
+    if query:
+        pattern = f"%{query.strip()}%"
+        filters.append(
+            or_(
+                Vulnerability.title.ilike(pattern),
+                Vulnerability.canonical_summary.ilike(pattern),
+                CVERecord.cve_id.ilike(pattern),
+            )
+        )
+    statement = (
+        select(Vulnerability)
+        .join(Vulnerability.cve)
+        .where(*filters)
+        .order_by(Vulnerability.last_seen_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    result = await db.execute(statement)
+    vulnerabilities = list(result.scalars().unique())
+    output = []
+    for vulnerability in vulnerabilities:
+        output.append(await vulnerability_to_out(db, vulnerability))
+    total = await db.scalar(
+        select(func.count()).select_from(Vulnerability).join(Vulnerability.cve).where(*filters)
+    )
+    return output, total
+
+
+async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -> dict:
+    cve = vulnerability.cve
+    source_types = await db.scalars(
+        select(Source.type)
+        .join(SourceItem, SourceItem.source_id == Source.id)
+        .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
+        .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
+    )
+    return {
+        "id": vulnerability.id,
+        "cve_id": cve.cve_id,
+        "title": vulnerability.title,
+        "canonical_summary": vulnerability.canonical_summary,
+        "cvss_score": float(cve.cvss_score) if cve.cvss_score is not None else None,
+        "cvss_version": cve.cvss_version,
+        "cvss_vector": cve.cvss_vector,
+        "cve_status": cve.cve_status,
+        "cwe_ids": cve.cwe_ids or [],
+        "published_at": cve.published_at,
+        "last_modified_at": cve.last_modified_at,
+        "first_seen_at": vulnerability.first_seen_at,
+        "last_seen_at": vulnerability.last_seen_at,
+        "sources": sorted(set(source_types)),
+    }
+
+
+async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
+    vulnerability = await db.get(Vulnerability, vulnerability_id)
+    if vulnerability is None:
+        raise not_found("Vulnerability not found")
+    output = await vulnerability_to_out(db, vulnerability)
+    products = await db.execute(
+        select(AffectedProduct)
+        .where(AffectedProduct.vulnerability_id == vulnerability.id)
+        .limit(500)
+    )
+    output["affected_products"] = [
+        {
+            "vendor": product.vendor,
+            "product": product.product,
+            "cpe23": product.cpe23,
+            "patch_status": product.patch_status,
+            "conditions": product.applicability_conditions,
+        }
+        for product in products.scalars()
+    ]
+    output["snapshots_count"] = await db.scalar(
+        select(func.count())
+        .select_from(VulnerabilitySnapshot)
+        .where(VulnerabilitySnapshot.vulnerability_id == vulnerability.id)
+    )
+    return output

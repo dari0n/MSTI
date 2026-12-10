@@ -302,9 +302,7 @@ async def reset_mfa(
         .values(revoked_at=utcnow())
     )
     context.session.mfa_verified = False
-    context.session.expires_at = utcnow() + timedelta(
-        minutes=settings.pre_mfa_session_ttl_minutes
-    )
+    context.session.expires_at = utcnow() + timedelta(minutes=settings.pre_mfa_session_ttl_minutes)
     await add_audit(
         db,
         actor_user_id=context.user.id,

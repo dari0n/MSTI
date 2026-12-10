@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: MailSec Intelligence API
-  version: 2.0.0-design.1
+  version: 2.0.0-slice.2
   description: |
-    Исходный контракт REST API v1 для MailSec Intelligence v2.0.
-    Документ описывает проектируемый интерфейс и не означает, что endpoints уже реализованы.
+    REST API v1 MailSec Intelligence: целевой каталог дополнен фактическими контрактами реализованного Phase 1 и первого Phase 2 slice.
+    Для sources и vulnerabilities ниже описаны только реализованные операции; остальные разделы остаются проектными.
     Все изменяющие browser-запросы дополнительно требуют X-CSRF-Token.
     Секреты являются write-only и не присутствуют в response schemas.
 servers:
@@ -44,21 +44,26 @@ paths:
                 password: {type: string, format: password, minLength: 1}
       responses:
         '200':
-          description: Login completed or MFA required
+          description: Login completed, MFA verification or first MFA setup required
           content:
             application/json:
               schema:
                 type: object
-                required: [mfa_required]
+                required: [mfa_required, mfa_setup_required, csrf_token]
                 properties:
                   mfa_required: {type: boolean}
+                  mfa_setup_required: {type: boolean}
+                  csrf_token: {type: string}
+                  user:
+                    anyOf:
+                      - {$ref: '#/components/schemas/CurrentUser'}
+                      - {type: 'null'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/RateLimited'}
   /auth/mfa/verify:
     post:
       tags: [Auth]
       operationId: verifyMfa
-      security: []
       requestBody:
         required: true
         content:
@@ -67,11 +72,64 @@ paths:
               type: object
               required: [code]
               properties:
-                code: {type: string, pattern: '^[0-9]{6}$'}
+                code: {type: string, minLength: 6, maxLength: 32, description: TOTP or one-time recovery code}
       responses:
-        '200': {$ref: '#/components/responses/CurrentUser'}
+        '200': {$ref: '#/components/responses/AuthSession'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/RateLimited'}
+  /auth/mfa/enroll:
+    post:
+      tags: [Auth]
+      operationId: enrollMfa
+      responses:
+        '200':
+          description: Secret and otpauth URI for QR enrollment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MFAEnrollment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/mfa/confirm:
+    post:
+      tags: [Auth]
+      operationId: confirmMfa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, minLength: 6, maxLength: 32}
+      responses:
+        '200':
+          description: Completed session and one-time recovery codes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MFAConfirmation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/mfa/reset:
+    post:
+      tags: [Auth]
+      operationId: resetMfa
+      description: Verifies password and reason, revokes other sessions, and starts mandatory re-enrollment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, reason]
+              properties:
+                password: {type: string, format: password, minLength: 1, maxLength: 1024}
+                reason: {type: string, minLength: 3, maxLength: 1000}
+      responses:
+        '200':
+          description: New secret and otpauth URI for immediate QR re-enrollment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MFAEnrollment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /auth/logout:
     post:
       tags: [Auth]
@@ -84,7 +142,7 @@ paths:
       tags: [Auth]
       operationId: getCurrentUser
       responses:
-        '200': {$ref: '#/components/responses/CurrentUser'}
+        '200': {$ref: '#/components/responses/AuthSession'}
         '401': {$ref: '#/components/responses/Unauthorized'}
   /dashboard/summary:
     get:
@@ -107,31 +165,23 @@ paths:
       operationId: listVulnerabilities
       parameters:
         - {$ref: '#/components/parameters/Limit'}
-        - {$ref: '#/components/parameters/Cursor'}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
         - {name: q, in: query, schema: {type: string, maxLength: 200}}
-        - {name: vendor, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
-        - {name: product, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
-        - {name: severity, in: query, schema: {type: array, items: {$ref: '#/components/schemas/Priority'}}, style: form, explode: true}
-        - {name: cvss_min, in: query, schema: {type: number, minimum: 0, maximum: 10}}
-        - {name: cvss_max, in: query, schema: {type: number, minimum: 0, maximum: 10}}
-        - {name: exploitation_status, in: query, schema: {type: array, items: {$ref: '#/components/schemas/ExploitationStatus'}}, style: form, explode: true}
-        - {name: kev, in: query, schema: {type: boolean}}
-        - {name: asset_relevance, in: query, schema: {type: array, items: {$ref: '#/components/schemas/RelevanceStatus'}}, style: form, explode: true}
-        - {name: published_from, in: query, schema: {type: string, format: date-time}}
-        - {name: published_to, in: query, schema: {type: string, format: date-time}}
       responses:
         '200':
-          description: Vulnerability page
+          description: Offset-paginated canonical CVE feed ordered by last_seen_at descending
           content:
             application/json:
               schema:
-                allOf:
-                  - {$ref: '#/components/schemas/Page'}
-                  - type: object
-                    properties:
-                      items:
-                        type: array
-                        items: {$ref: '#/components/schemas/VulnerabilitySummary'}
+                type: object
+                required: [items, total, limit, offset]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/VulnerabilitySummary'}
+                  total: {type: integer, minimum: 0}
+                  limit: {type: integer, minimum: 1, maximum: 200}
+                  offset: {type: integer, minimum: 0}
         '400': {$ref: '#/components/responses/BadRequest'}
   /vulnerabilities/{id}:
     get:
@@ -140,10 +190,10 @@ paths:
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200':
-          description: Vulnerability details
+          description: Vulnerability details, affected products and snapshot count
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/VulnerabilitySummary'}
+              schema: {$ref: '#/components/schemas/VulnerabilityDetail'}
         '404': {$ref: '#/components/responses/NotFound'}
   /vulnerabilities/{id}/sources:
     get:
@@ -1225,14 +1275,14 @@ paths:
       operationId: listSources
       responses:
         '200':
-          description: Sources and health
+          description: Configured sources with health and redacted configuration
           content:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/Source'}}
     post:
       tags: [Sources]
       operationId: createSource
-      description: Creates a source in disabled state.
+      description: Creates an enabled-by-default source on a fixed official connector endpoint. Only one source per type is allowed.
       requestBody:
         required: true
         content:
@@ -1240,10 +1290,11 @@ paths:
             schema: {$ref: '#/components/schemas/SourceInput'}
       responses:
         '201':
-          description: Disabled source created
+          description: Source created and scheduled for collection
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Source'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /sources/{id}:
     get:
       tags: [Sources]
@@ -1251,95 +1302,50 @@ paths:
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200':
-          description: Source metadata without secrets
+          description: Source metadata without secrets; ETag contains the numeric resource version
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Source'}
+        '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [Sources]
       operationId: updateSource
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      description: Partial update of name, enabled, poll interval or connector config. Current slice increments resource_version but does not require If-Match.
+      parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SourceInput'}
+            schema: {$ref: '#/components/schemas/SourceUpdate'}
       responses:
         '200':
           description: Updated source
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Source'}
+        '404': {$ref: '#/components/responses/NotFound'}
     delete:
       tags: [Sources]
       operationId: deleteSource
+      description: Deletes a source without items; disables a source that already has collected items.
       parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody: {$ref: '#/components/requestBodies/ActionReason'}
       responses:
         '204': {$ref: '#/components/responses/NoContent'}
-  /sources/{id}/enable:
-    post:
-      tags: [Sources]
-      operationId: enableSource
-      parameters: [{$ref: '#/components/parameters/Id'}]
-      responses:
-        '200':
-          description: Enabled source
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Source'}
-  /sources/{id}/disable:
-    post:
-      tags: [Sources]
-      operationId: disableSource
-      parameters: [{$ref: '#/components/parameters/Id'}]
-      responses:
-        '200':
-          description: Disabled source
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Source'}
-  /sources/{id}/test:
-    post:
-      tags: [Sources]
-      operationId: testSource
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
-      responses:
-        '202': {$ref: '#/components/responses/AcceptedOperation'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /sources/{id}/sync:
     post:
       tags: [Sources]
       operationId: syncSource
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
-      responses:
-        '202': {$ref: '#/components/responses/AcceptedOperation'}
-  /sources/{id}/history:
-    get:
-      tags: [Sources]
-      operationId: getSourceHistory
+      description: Runs the real connector and waits for the result. Automatic collection is handled separately by Celery scheduler/worker.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200':
-          description: Fetch history
+          description: Completed or failed fetch result; upstream failures are represented in status/error
           content:
             application/json:
-              schema: {type: array, items: {$ref: '#/components/schemas/SourceFetch'}}
-  /sources/{id}/items:
-    get:
-      tags: [Sources]
-      operationId: listSourceItems
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
-      responses:
-        '200':
-          description: Source item page
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - {$ref: '#/components/schemas/Page'}
-                  - type: object
-                    properties:
-                      items: {type: array, items: {$ref: '#/components/schemas/SourceItem'}}
+              schema: {$ref: '#/components/schemas/SyncResult'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /moderation:
     get:
       tags: [Moderation]
@@ -1597,6 +1603,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/CurrentUser'}
+    AuthSession:
+      description: Current user and rotated CSRF token
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthSession'}
   schemas:
     Problem:
       type: object
@@ -1648,6 +1659,28 @@ components:
         roles: {type: array, items: {type: string}}
         permissions: {type: array, items: {type: string}}
         mfa_enabled: {type: boolean}
+    AuthSession:
+      type: object
+      required: [user, csrf_token]
+      properties:
+        user: {$ref: '#/components/schemas/CurrentUser'}
+        csrf_token: {type: string}
+    MFAEnrollment:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret: {type: string}
+        otpauth_url: {type: string, description: otpauth URI rendered as a QR code by the client}
+    MFAConfirmation:
+      allOf:
+        - {$ref: '#/components/schemas/AuthSession'}
+        - type: object
+          required: [recovery_codes]
+          properties:
+            recovery_codes:
+              type: array
+              items: {type: string}
+              description: One-time codes displayed until the user confirms they are saved
     Operation:
       type: object
       required: [operation_id, status]
@@ -1675,23 +1708,44 @@ components:
           additionalProperties: {type: integer, minimum: 0}
     VulnerabilitySummary:
       type: object
-      required: [id, title, internal_priority, exploitation_status, kev_listed]
+      required: [id, cve_id, title, canonical_summary, cvss_score, cvss_version, cvss_vector, cve_status, cwe_ids, published_at, last_modified_at, first_seen_at, last_seen_at, sources]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        cve_id: {type: string, pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'}
+        cve_id: {type: [string, 'null'], pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'}
         title: {type: string}
-        official_cvss: {type: number, minimum: 0, maximum: 10}
-        cvss_version: {type: string}
-        internal_priority: {$ref: '#/components/schemas/Priority'}
-        exploitation_status: {$ref: '#/components/schemas/ExploitationStatus'}
-        kev_listed: {type: boolean}
-        event_id: {$ref: '#/components/schemas/Uuid'}
-        event_status: {type: string}
-        asset_relevance_summary:
+        canonical_summary: {type: string}
+        cvss_score: {type: [number, 'null'], minimum: 0, maximum: 10}
+        cvss_version: {type: [string, 'null']}
+        cvss_vector: {type: [string, 'null']}
+        cve_status: {type: [string, 'null']}
+        cwe_ids: {type: array, items: {type: string}}
+        published_at: {type: [string, 'null'], format: date-time}
+        last_modified_at: {type: [string, 'null'], format: date-time}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        sources: {type: array, items: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}}
+    VulnerabilityDetail:
+      allOf:
+        - {$ref: '#/components/schemas/VulnerabilitySummary'}
+        - type: object
+          required: [affected_products, snapshots_count]
+          properties:
+            affected_products:
+              type: array
+              items: {$ref: '#/components/schemas/AffectedProduct'}
+            snapshots_count: {type: integer, minimum: 0}
+    AffectedProduct:
+      type: object
+      required: [vendor, product, cpe23, patch_status, conditions]
+      properties:
+        vendor: {type: string}
+        product: {type: string}
+        cpe23: {type: string, description: Empty string when the source did not provide a CPE}
+        patch_status: {type: string}
+        conditions:
           type: object
-          additionalProperties: {type: integer, minimum: 0}
-        published_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
+          additionalProperties: true
+          description: Source-provided CPE match conditions or OSV ranges/versions; not evaluated asset matches
     AssetInput:
       type: object
       required: [vendor, product, version, environment, criticality, status]
@@ -1938,38 +1992,66 @@ components:
         created_at: {type: string, format: date-time}
     SourceInput:
       type: object
-      required: [name, type, base_url, poll_interval_seconds]
+      required: [name, type]
       properties:
-        name: {type: string}
-        type: {type: string, enum: [REST_API, RSS_ATOM, JSON_FEED, GITHUB_API, SECURITY_ADVISORY, CERT_BULLETIN]}
-        base_url: {type: string, format: uri}
-        poll_interval_seconds: {type: integer, minimum: 30}
-        config: {type: object, additionalProperties: true, description: Non-secret connector configuration}
-        credentials: {type: object, additionalProperties: true, writeOnly: true}
+        name: {type: string, minLength: 1, maxLength: 150}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}
+        enabled: {type: boolean, default: true}
+        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800, default: 3600}
+        config:
+          type: object
+          additionalProperties: true
+          description: NVD accepts api_key/results_per_page; OSV accepts cve_ids. Secrets are encrypted at rest.
+    SourceUpdate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 150}
+        enabled: {type: boolean}
+        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}
+        config:
+          type: object
+          additionalProperties: true
+          description: Partial connector configuration update; an omitted api_key preserves the stored secret
     Source:
       type: object
-      required: [id, name, type, base_url, enabled, poll_interval_seconds, resource_version]
+      required: [id, name, type, base_url, enabled, poll_interval_seconds, config, resource_version, health, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
-        type: {type: string}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}
         base_url: {type: string, format: uri}
         enabled: {type: boolean}
-        poll_interval_seconds: {type: integer}
-        credentials:
+        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}
+        config:
           type: object
+          additionalProperties: true
           readOnly: true
-          properties:
-            is_configured: {type: boolean}
-            updated_at: {type: string, format: date-time}
-        health:
-          type: object
-          properties:
-            status: {type: string, enum: [HEALTHY, DEGRADED, FAILED, UNKNOWN]}
-            last_success_at: {type: string, format: date-time}
-            last_error_at: {type: string, format: date-time}
-            consecutive_failures: {type: integer, minimum: 0}
+          description: Redacted configuration without api_key, token or password
+        health: {$ref: '#/components/schemas/SourceHealth'}
         resource_version: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SourceHealth:
+      type: object
+      required: [status, consecutive_failures, last_started_at, last_success_at, last_error, next_run_at, item_count]
+      properties:
+        status: {type: string, enum: [NEVER_RUN, RUNNING, HEALTHY, ERROR]}
+        consecutive_failures: {type: integer, minimum: 0}
+        last_started_at: {type: [string, 'null'], format: date-time}
+        last_success_at: {type: [string, 'null'], format: date-time}
+        last_error: {type: [string, 'null']}
+        next_run_at: {type: [string, 'null'], format: date-time}
+        item_count: {type: integer, minimum: 0}
+    SyncResult:
+      type: object
+      required: [source_id, status, items_received, items_created, items_updated, error]
+      properties:
+        source_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [SUCCEEDED, FAILED]}
+        items_received: {type: integer, minimum: 0}
+        items_created: {type: integer, minimum: 0}
+        items_updated: {type: integer, minimum: 0}
+        error: {type: [string, 'null']}
     SourceItem:
       type: object
       required: [id, source_id, canonical_url, content_hash, fetched_at]

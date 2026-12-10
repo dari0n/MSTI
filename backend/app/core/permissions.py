@@ -6,6 +6,10 @@ PUBLICATION_REPUBLISH = "publication:republish"
 AUDIT_READ = "audit:read"
 SETTINGS_READ = "settings:read"
 SETTINGS_WRITE = "settings:write"
+SOURCE_READ = "source:read"
+SOURCE_WRITE = "source:write"
+SOURCE_SYNC = "source:sync"
+VULNERABILITY_READ = "vulnerability:read"
 
 ALL_PERMISSIONS = (
     DASHBOARD_READ,
@@ -16,4 +20,8 @@ ALL_PERMISSIONS = (
     AUDIT_READ,
     SETTINGS_READ,
     SETTINGS_WRITE,
+    SOURCE_READ,
+    SOURCE_WRITE,
+    SOURCE_SYNC,
+    VULNERABILITY_READ,
 )

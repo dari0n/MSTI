@@ -3,13 +3,15 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Activity, FileClock, LayoutDashboard, LogOut, Send, Settings, ShieldCheck } from 'lucide-react'
+import { Activity, Bug, FileClock, LayoutDashboard, LogOut, Rss, Send, Settings, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 
 const navigation = [
   { to: '/', label: 'Обзор', icon: LayoutDashboard, permission: 'dashboard:read' },
+  { to: '/vulnerabilities', label: 'Уязвимости', icon: Bug, permission: 'vulnerability:read' },
+  { to: '/sources', label: 'Источники', icon: Rss, permission: 'source:read' },
   { to: '/chats', label: 'Telegram-чаты', icon: Send, permission: 'telegram:read' },
   { to: '/audit', label: 'Аудит', icon: FileClock, permission: 'audit:read' },
   { to: '/settings', label: 'Настройки', icon: Settings, permission: 'settings:read' },
@@ -17,6 +19,8 @@ const navigation = [
 
 const titles: Record<string, [string, string]> = {
   '/': ['Обзор системы', 'Состояние инфраструктуры и публикаций'],
+  '/vulnerabilities': ['Уязвимости', 'Каноническая лента CVE и официальные оценки'],
+  '/sources': ['Источники разведки', 'Официальные feeds, расписание и состояние сбора'],
   '/chats': ['Telegram-чаты', 'Whitelist получателей и история доставки'],
   '/audit': ['Журнал аудита', 'Неизменяемая история действий пользователей и системы'],
   '/settings': ['Настройки', 'Глобальные параметры платформы'],
@@ -42,7 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-w-0 flex-1">
       <div className="flex min-h-16 items-center justify-between gap-4 border-b border-border bg-[#0d1014] px-4 md:hidden"><div className="flex items-center gap-2"><ShieldCheck className="h-6 w-6 text-primary" /><span className="font-bold">MailSec</span></div><button onClick={signOut} className="table-button" aria-label="Выйти"><LogOut className="h-5 w-5" /></button></div>
       <nav className="flex overflow-x-auto border-b border-border px-3 md:hidden" aria-label="Мобильная навигация">{available.map(({ to, label, icon: Icon }) => <Link key={to} href={to} className={`flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-xs ${isActive(to) ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'}`}><Icon className="h-4 w-4" />{label}</Link>)}</nav>
-      <header className="flex flex-col gap-4 border-b border-border px-5 py-6 sm:flex-row sm:items-center sm:justify-between md:px-8"><div><h1 className="page-title">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{subtitle}</p></div><div className="flex items-center gap-2 text-xs text-muted-foreground"><Activity className="h-4 w-4 text-primary" />Phase 1 · Core Infrastructure</div></header>
+      <header className="flex flex-col gap-4 border-b border-border px-5 py-6 sm:flex-row sm:items-center sm:justify-between md:px-8"><div><h1 className="page-title">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{subtitle}</p></div><div className="flex items-center gap-2 text-xs text-muted-foreground"><Activity className="h-4 w-4 text-primary" />Phase 2 · Intelligence Sources</div></header>
       <main className="p-5 md:p-8">{children}</main>
     </div>
   </div>

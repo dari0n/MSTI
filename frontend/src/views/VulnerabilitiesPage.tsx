@@ -1,0 +1,61 @@
+'use client'
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ArrowLeft, ArrowRight, Bug, ExternalLink, LoaderCircle, Search } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { formatDate } from '@/components/StatusBadge'
+import { api, errorMessage } from '@/lib/api'
+import type { Vulnerability, VulnerabilityDetail } from '@/types'
+
+interface Feed { items: Vulnerability[]; total: number; limit: number; offset: number }
+
+function severity(score: number | null) {
+  if (score === null) return { label: 'Нет CVSS', style: 'bg-secondary text-muted-foreground' }
+  if (score >= 9) return { label: score.toFixed(1), style: 'bg-destructive/15 text-[#f3a49e]' }
+  if (score >= 7) return { label: score.toFixed(1), style: 'bg-[#dfc77c]/10 text-[#dfc77c]' }
+  return { label: score.toFixed(1), style: 'bg-primary/10 text-primary' }
+}
+
+export default function VulnerabilitiesPage() {
+  const [feed, setFeed] = useState<Feed>({ items: [], total: 0, limit: 50, offset: 0 })
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [detail, setDetail] = useState<VulnerabilityDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+
+  const load = useCallback(async (offset = 0) => {
+    setLoading(true); setError('')
+    try {
+      const params = new URLSearchParams({ limit: '50', offset: String(offset) })
+      if (search) params.set('q', search)
+      setFeed(await api.get<Feed>(`/vulnerabilities?${params}`))
+    } catch (err) { setError(errorMessage(err)) }
+    finally { setLoading(false) }
+  }, [search])
+  useEffect(() => { void load() }, [load])
+
+  function submit(event: FormEvent) { event.preventDefault(); setSearch(query.trim()) }
+  async function openDetail(item: Vulnerability) {
+    setDetailLoading(true)
+    try { setDetail(await api.get<VulnerabilityDetail>(`/vulnerabilities/${item.id}`)) }
+    catch (err) { setError(errorMessage(err)) }
+    finally { setDetailLoading(false) }
+  }
+
+  return <div className="space-y-5">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><form onSubmit={submit} className="flex flex-1 gap-2 sm:max-w-xl"><div className="relative flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="Поиск уязвимостей" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CVE ID или текст описания" className="h-10 bg-card pl-9 text-xs" /></div><Button type="submit" variant="outline">Найти</Button></form><div className="text-xs text-muted-foreground">Канонических уязвимостей: <span className="mono text-foreground">{feed.total}</span></div></div>
+    {error && <div role="alert" className="panel border-destructive/40 p-4 text-sm text-[#f3a49e]">{error}<Button size="sm" variant="outline" className="ml-4" onClick={() => load(feed.offset)}>Повторить</Button></div>}
+    <section className="panel overflow-hidden">
+      <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 text-xs text-muted-foreground">Объединённые наблюдения CISA, NVD и OSV</p></div><Bug className="h-4 w-4 text-muted-foreground" /></div>
+      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search ? 'Уязвимости не найдены' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{search ? 'Измените поисковый запрос.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); setSearch('') }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="px-5 py-3 font-medium">CVE / описание</th><th className="px-5 py-3 font-medium">CVSS</th><th className="px-5 py-3 font-medium">Источники</th><th className="px-5 py-3 font-medium">Опубликовано</th><th className="px-5 py-3 font-medium">Обнаружено</th><th className="px-5 py-3 text-right font-medium">Карточка</th></tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const score = severity(item.cvss_score); return <tr key={item.id} className="hover:bg-secondary/30"><td className="max-w-xl px-5 py-4"><button type="button" onClick={() => openDetail(item)} className="mono text-left text-sm font-semibold text-primary hover:underline">{item.cve_id}</button><p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{item.canonical_summary || item.title}</p></td><td className="px-5 py-4"><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.published_at)}</td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.first_seen_at)}</td><td className="px-5 py-4 text-right"><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></td></tr>})}</tbody></table></div>}
+      {feed.total > feed.limit && <div className="flex items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
+    </section>
+    {detailLoading && <div className="fixed bottom-5 right-5 rounded-md border border-border bg-card p-3 shadow-lg"><LoaderCircle className="h-5 w-5 animate-spin text-primary" /></div>}
+    <Dialog open={Boolean(detail)} onOpenChange={(open) => !open && setDetail(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">{detail && <><DialogHeader><DialogTitle className="mono text-primary">{detail.cve_id}</DialogTitle><DialogDescription>{detail.title}</DialogDescription></DialogHeader><div className="space-y-5"><p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{detail.canonical_summary || 'Описание не предоставлено источником.'}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['CVSS', detail.cvss_score?.toFixed(1) || '—'], ['Статус', detail.cve_status || '—'], ['Snapshots', detail.snapshots_count], ['Источников', detail.sources.length]].map(([label, value]) => <div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-[10px] text-muted-foreground">{label}</div><div className="mono mt-1 text-sm font-semibold">{value}</div></div>)}</div>{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}</div>)}</div>}</div>{detail.cve_id && <a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть официальную карточку NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div></>}</DialogContent></Dialog>
+  </div>
+}

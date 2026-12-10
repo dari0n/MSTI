@@ -16,12 +16,17 @@ celery_app.conf.update(
     task_routes={
         "mailsec.publication.deliver": {"queue": "publications"},
         "mailsec.publication.dispatch": {"queue": "publications"},
+        "mailsec.sources.dispatch": {"queue": "celery"},
     },
     beat_schedule={
         "dispatch-pending-publications": {
             "task": "mailsec.publication.dispatch",
             "schedule": timedelta(seconds=5),
-        }
+        },
+        "dispatch-due-sources": {
+            "task": "mailsec.sources.dispatch",
+            "schedule": timedelta(seconds=30),
+        },
     },
-    imports=("app.tasks.publications",),
+    imports=("app.tasks.publications", "app.tasks.sources"),
 )

@@ -11,16 +11,24 @@
 - Все endpoints, кроме явно публичных health/auth operations, требуют аутентификации и permission.
 - Секреты являются write-only. API никогда не возвращает Bot Token, API keys, password hashes, session tokens или connector credentials.
 
+### Текущий статус контракта
+
+Документ остаётся каталогом целевого REST API. Реализованы Phase 1 endpoints и следующий Phase 2 slice: `GET/POST /sources`, `GET/PATCH/DELETE /sources/{source_id}`, `POST /sources/{source_id}/sync`, `GET /vulnerabilities` и `GET /vulnerabilities/{vulnerability_id}`. Прочие catalogue entries не следует считать доступными без проверки generated FastAPI OpenAPI.
+
+Для vulnerabilities сейчас поддерживаются только `q`, `limit` и `offset`; ответ содержит `items`, `total`, `limit`, `offset`. Для sources реализованы типы `CISA_KEV`, `NVD_CVE`, `OSV`. Source create по умолчанию включён; source delete физически удаляет пустой источник, а источник с items только отключает. Ручной sync возвращает HTTP 200 и `SyncResult`, а не 202 Operation. Отдельные source history/items/test/enable/disable endpoints ещё не реализованы: enable/disable выполняется через `PATCH`.
+
 ## 2. Аутентификация и безопасность
 
 ### 2.1. Browser session
 
-1. `POST /auth/login` принимает email/password и создаёт pre-MFA session при необходимости MFA.
-2. `POST /auth/mfa/verify` завершает вход по TOTP и выполняет session rotation.
-3. Сессия передаётся в `Secure`, `HttpOnly`, `SameSite=Strict` cookie.
-4. Mutating requests из браузера требуют `X-CSRF-Token`.
-5. `POST /auth/logout` отзывает текущую session.
-6. Неактивные/отключённые пользователи немедленно теряют доступ при следующей проверке session.
+1. `POST /auth/login` принимает email/password и создаёт pre-MFA session. Ответ содержит `mfa_required`, `mfa_setup_required`, `csrf_token` и, если MFA уже завершена, `user`.
+2. Если включён TOTP, `POST /auth/mfa/verify` завершает вход по шестизначному коду или одноразовому recovery code и выполняет session rotation.
+3. Если требуется первая привязка, `POST /auth/mfa/enroll` возвращает `secret` и `otpauth_url` для QR. `POST /auth/mfa/confirm` проверяет TOTP, завершает session и один раз возвращает recovery codes вместе с user/CSRF.
+4. `POST /auth/mfa/reset` доступен аутентифицированному пользователю после повторного ввода пароля и обязательной причины. Он отзывает остальные сессии и сразу возвращает новые enrollment secret/URI; до подтверждения нового TOTP текущая сессия становится partial.
+5. Сессия передаётся в `Secure`, `HttpOnly`, `SameSite=Strict` cookie. В локальном HTTP dev `Secure` отключается конфигурацией.
+6. Mutating requests из браузера требуют `X-CSRF-Token`; ошибки MFA verify/confirm/reset не должны очищать CSRF на клиенте, чтобы допускать повторную попытку.
+7. `POST /auth/logout` отзывает текущую session.
+8. Неактивные/отключённые пользователи немедленно теряют доступ при следующей проверке session.
 
 ### 2.2. Авторизация
 
@@ -61,34 +69,35 @@ Permissions имеют формат `resource:action`. Проверка выпо
 
 ## 4. Pagination, filtering, sorting
 
-### 4.1. Cursor pagination
+### 4.1. Pagination
 
-Query:
+Целевой API использует cursor pagination там, где это необходимо. Реализованная лента `GET /vulnerabilities` использует offset pagination:
 
-- `limit` — default 50, maximum 200;
-- `cursor` — opaque cursor из предыдущего ответа;
-- `sort` — allowlisted field и direction, например `-published_at`;
-- `include_total` — optional boolean; count может быть дорогим.
+- `limit` — default 50, от 1 до 200;
+- `offset` — default 0, неотрицательный;
+- `q` — optional поиск по CVE ID, title и canonical summary, максимум 200 символов.
 
 Response:
 
 ```json
 {
   "items": [],
-  "next_cursor": "opaque-string-or-null",
-  "total": 125
+  "total": 125,
+  "limit": 50,
+  "offset": 0
 }
 ```
 
-`total` может отсутствовать, если не запрошен.
+Сортировка текущей ленты фиксирована по `last_seen_at DESC`. Cursor, произвольный `sort`, `include_total` и остальные фильтры из целевого каталога пока не поддерживаются этим endpoint.
 
 ### 4.2. Фильтры
+
+Для реализованной ленты доступен только `q`: безопасный `ILIKE`-поиск по allowlisted полям через bound parameters, без SQL-синтаксиса. Остальные перечисленные ниже правила относятся к целевому API и ещё не означают поддержку соответствующих фильтров:
 
 - Enum values передаются в canonical uppercase form.
 - Множественные значения — repeated query parameters: `severity=HIGH&severity=CRITICAL`.
 - Даты: `published_from`, `published_to` в RFC 3339.
-- Search `q` работает по allowlisted полям и не принимает SQL-синтаксис.
-- Неизвестные query parameters отклоняются с `400`, чтобы опечатки не игнорировались.
+- Строгий allowlist query parameters и отклонение неизвестных параметров должны быть добавлены вместе с полным filter contract; текущий FastAPI slice не заявляет это поведение.
 
 ## 5. Ошибки
 
@@ -127,7 +136,7 @@ Content-Type: `application/problem+json`.
 
 ## 6. Асинхронные операции
 
-Длительные действия возвращают `202 Accepted`:
+Целевой контракт для длительных AI runs, recalculation, report generation и bulk import возвращает `202 Accepted`:
 
 ```json
 {
@@ -137,7 +146,9 @@ Content-Type: `application/problem+json`.
 }
 ```
 
-Применяется к sync, AI runs, recalculation, report generation и bulk import.
+Durable Operation API для этих сценариев ещё не реализован. Текущий ручной `POST /sources/{source_id}/sync` является исключением: запрос ожидает завершения fetch и возвращает HTTP 200 с `source_id`, `status`, `items_received`, `items_created`, `items_updated` и redacted `error`. Автоматический scheduler выполняется через Celery. Повторный ручной sync идемпотентен по сохранённым source items/snapshots благодаря content hash, но отдельный `Idempotency-Key` для него пока не используется.
+
+Правила ниже относятся к проектируемому durable Operation API:
 
 - Клиент передаёт `Idempotency-Key` для action endpoints.
 - Повтор с тем же key и тем же payload возвращает тот же operation.
@@ -154,8 +165,9 @@ Content-Type: `application/problem+json`.
 | POST | `/auth/mfa/verify` | Завершить MFA |
 | POST | `/auth/logout` | Отозвать session |
 | GET | `/auth/me` | Профиль, roles, permissions, MFA status |
-| POST | `/auth/mfa/enroll` | Начать TOTP enrollment |
-| POST | `/auth/mfa/confirm` | Подтвердить TOTP enrollment |
+| POST | `/auth/mfa/enroll` | Начать TOTP enrollment и получить secret/otpauth_url для QR |
+| POST | `/auth/mfa/confirm` | Подтвердить TOTP, завершить вход и получить recovery codes |
+| POST | `/auth/mfa/reset` | Сбросить MFA с паролем и причиной, отозвать остальные сессии и начать повторную привязку |
 | POST | `/auth/mfa/disable` | Отключить MFA с повторной аутентификацией; запрещено последнему admin без policy exception |
 
 ### 7.2. Dashboard
@@ -184,7 +196,7 @@ Summary принимает optional `from`, `to`, `timezone`; по умолча�
 | POST | `/news/{id}/reject` | Reject с reason |
 | POST | `/news/{id}/publish` | Создать publication outbox для выбранных чатов |
 
-Фильтры vulnerabilities: `q`, `vendor`, `product`, `severity`, `cvss_min`, `cvss_max`, `category`, `exploitation_status`, `kev`, `asset_relevance`, `published_from/to`, `event_status`.
+Реализованная лента поддерживает только `q`, `limit` и `offset`. `GET /vulnerabilities/{id}` возвращает canonical summary, текущие CVE/CVSS/CWE, источники, affected products и `snapshots_count`; отдельный priority пока не рассчитывается. Остальные routes в таблице выше — целевые. Проектируемые фильтры `vendor`, `product`, `severity`, `cvss_min/max`, `category`, `exploitation_status`, `kev`, `asset_relevance`, `published_from/to`, `event_status` текущим endpoint не поддерживаются.
 
 ### 7.4. Assets и Asset Matching
 
@@ -291,17 +303,14 @@ CSV export экранирует formula injection (`=`, `+`, `-`, `@` и их wh
 
 | Method | Path | Назначение |
 |---|---|---|
-| GET | `/sources` | List + health |
-| POST | `/sources` | Создать disabled source |
-| GET | `/sources/{id}` | Config metadata без secrets |
-| PATCH | `/sources/{id}` | Изменить config и credentials |
-| DELETE | `/sources/{id}` | Disable/remove по retention policy |
-| POST | `/sources/{id}/enable` | Enable после validation |
-| POST | `/sources/{id}/disable` | Disable |
-| POST | `/sources/{id}/test` | Короткая connectivity/schema check |
-| POST | `/sources/{id}/sync` | Async sync |
-| GET | `/sources/{id}/history` | Fetch history |
-| GET | `/sources/{id}/items` | Source items |
+| GET | `/sources` | Список, redacted config и health |
+| POST | `/sources` | Создать enabled-by-default источник на фиксированном официальном endpoint |
+| GET | `/sources/{source_id}` | Config metadata без secrets; ETag с numeric resource version |
+| PATCH | `/sources/{source_id}` | Частично изменить name/enabled/interval/config; в текущем срезе If-Match не требуется |
+| DELETE | `/sources/{source_id}` | Удалить пустой источник или отключить источник с items; reason обязателен |
+| POST | `/sources/{source_id}/sync` | Синхронно выполнить fetch и вернуть HTTP 200 `SyncResult` |
+
+Поддерживаемые типы: `CISA_KEV`, `NVD_CVE`, `OSV`; unique constraint допускает один источник каждого типа. Enable/disable выполняется через `PATCH {"enabled": true|false}`. Отдельные enable/disable/test/history/items endpoints пока не реализованы, хотя health и fetch history сохраняются в БД. Конфигурация `NVD_CVE` принимает `api_key` и `results_per_page` (1–100), `OSV` — `cve_ids` (до 50). Секреты шифруются и исключаются из ответов.
 
 ### 7.11. Moderation, audit, settings, operations
 
@@ -353,25 +362,22 @@ CSV export экранирует formula injection (`=`, `+`, `-`, `@` и их wh
 {
   "id": "uuid",
   "cve_id": "CVE-2026-12345",
-  "title": "Example vulnerability",
-  "official_cvss": 9.8,
+  "title": "CVE-2026-12345: Example vulnerability",
+  "canonical_summary": "Demonstration description supplied by a source.",
+  "cvss_score": 9.8,
   "cvss_version": "3.1",
-  "internal_priority": "CRITICAL",
-  "exploitation_status": "KEV_LISTED",
-  "kev_listed": true,
-  "event_id": "uuid",
-  "event_status": "EXPLOIT_CONFIRMED",
-  "asset_relevance_summary": {
-    "DIRECT_MATCH": 2,
-    "POTENTIAL_MATCH": 1,
-    "UNKNOWN": 0
-  },
+  "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+  "cve_status": "Analyzed",
+  "cwe_ids": ["CWE-79"],
   "published_at": "2026-12-10T08:00:00Z",
-  "updated_at": "2026-12-10T09:00:00Z"
+  "last_modified_at": "2026-12-10T08:30:00Z",
+  "first_seen_at": "2026-12-10T08:35:00Z",
+  "last_seen_at": "2026-12-10T09:00:00Z",
+  "sources": ["NVD_CVE"]
 }
 ```
 
-Пример демонстрационный, не утверждает существование CVE.
+Пример демонстрационный, не утверждает существование CVE. Отсутствующие source-значения возвращаются как `null`; внутренний priority, exploit status и asset relevance не выдумываются ingestion-срезом. Detail endpoint дополнительно возвращает `affected_products` и `snapshots_count`.
 
 ### 8.3. Telegram Chat Settings
 
@@ -407,25 +413,27 @@ CSV export экранирует formula injection (`=`, `+`, `-`, `@` и их wh
 {
   "id": "uuid",
   "name": "CISA KEV",
-  "type": "JSON_FEED",
-  "base_url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+  "type": "CISA_KEV",
+  "base_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
   "enabled": true,
   "poll_interval_seconds": 3600,
-  "credentials": {
-    "is_configured": false,
-    "updated_at": null
-  },
+  "config": {},
   "health": {
     "status": "HEALTHY",
+    "consecutive_failures": 0,
+    "last_started_at": "2026-12-10T08:59:00Z",
     "last_success_at": "2026-12-10T09:00:00Z",
-    "last_error_at": null,
-    "consecutive_failures": 0
+    "last_error": null,
+    "next_run_at": "2026-12-10T10:00:00Z",
+    "item_count": 1824
   },
-  "resource_version": 1
+  "resource_version": 1,
+  "created_at": "2026-12-10T08:00:00Z",
+  "updated_at": "2026-12-10T08:00:00Z"
 }
 ```
 
-URL является иллюстрацией конфигурации; production connector использует конкретный задокументированный feed endpoint.
+Пример показывает фактический endpoint и shape ответа; timestamps и item count иллюстративны. Для NVD response config может содержать `results_per_page`, но никогда не содержит `api_key`. Для OSV возвращается список `cve_ids`.
 
 ### 8.5. Match review
 

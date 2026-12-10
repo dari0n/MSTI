@@ -6,6 +6,12 @@
 
 Это проектная спецификация, а не утверждение о готовности функциональности. Основной источник требований — `prompt_for_v.2.0.md`; `prompt.md` используется как базовая версия требований.
 
+### Текущий статус реализации
+
+Phase 1 реализована. Дополнительно работает первый vertical slice Phase 2: `connectors/builtin.py` получает реальные CISA KEV, NVD CVE API 2.0 и OSV, а `services/intelligence.py` сохраняет source items, health/history, канонические CVE, affected products и snapshots. Celery Beat каждые 30 секунд ставит dispatch-задачу; worker последовательно обрабатывает due sources. Повторный content hash не создаёт snapshot, изменение hash создаёт новую версию наблюдения, а одинаковый CVE из разных источников связывается с одной canonical vulnerability.
+
+Это ещё не полный pipeline из раздела 8: smart correlation, AI, asset matching, moderation intelligence-материалов и автоматические новостные публикации не реализованы. CVE.org, GitHub Advisories, RSS/Atom и vendor framework также остаются проектными компонентами. В текущем срезе ручной `/sources/{id}/sync` выполняет внешний fetch синхронно в API request и возвращает `SyncResult`; планировочный сбор выполняется worker. Перенос ручного sync в durable async operation относится к дальнейшей работе.
+
 ## 2. Архитектурные цели
 
 1. Получать данные только из разрешённых публичных или авторизованных источников.
@@ -113,7 +119,7 @@ C4Container
 
 ### Границы процессов
 
-- **API process** не обращается к внешним источникам синхронно, кроме явных коротких health/test операций с жёстким timeout.
+- **API process** не обращается к внешним источникам в фоновом pipeline. Исключение текущего Phase 2 slice — явный ручной sync с фиксированным endpoint, timeout и response limit; он выполняется синхронно и позднее должен быть переведён на durable async operation.
 - **Worker process** не имеет права изменять whitelist, роли и системные секреты.
 - **Publisher process** не вызывает AI и не изменяет аналитические заключения.
 - **Telegram Inbound Service** обрабатывает команды и webhook, но не отправляет запланированные новости.

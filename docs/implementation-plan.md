@@ -11,6 +11,16 @@
 - Сначала реализуются security invariants, затем автоматическая публикация.
 - Изменения `architecture.md`, `database.md`, `api.md` и `openapi.yaml` синхронизируются с кодом.
 
+## 1.1. Текущий прогресс
+
+- **Phase 0:** проектная база и контракты созданы.
+- **Phase 1:** core infrastructure, auth/RBAC/MFA, Telegram whitelist/outbox, Web UI и Docker Compose реализованы и проверены.
+- **MFA hardening:** QR-enrollment при первом входе, recovery codes, сброс MFA из настроек и аварийный CLI `reset-mfa` реализованы отдельным изменением.
+- **Phase 2, первый vertical slice:** реализованы CISA KEV, NVD CVE API 2.0 и OSV; source registry/health/scheduling, дедупликация, snapshots, canonical CVE, affected products, Web UI источников и ленты. Fixture/integration tests и live smoke проверены.
+- **Phase 2 ещё не завершена:** CVE.org, GitHub Advisories, RSS/Atom, vendor framework, полноценные version ranges, vendor/threat/protocol intelligence и весь заявленный тестовый контур остаются в работе.
+
+Зафиксированный срез не означает выполнение общего Phase 2 exit gate по всем connectors. Следующие коммиты должны закрывать оставшиеся источники и негативные сценарии отдельно.
+
 ## 2. Целевая структура репозитория
 
 ```text

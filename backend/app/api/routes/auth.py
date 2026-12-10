@@ -114,9 +114,7 @@ async def confirm_mfa_route(
 
 
 @router.post("/mfa/reset", response_model=MFAEnrollResponse)
-async def reset_mfa_route(
-    payload: MFAResetRequest, request: Request, db: DB, context: CurrentAuth
-):
+async def reset_mfa_route(payload: MFAResetRequest, request: Request, db: DB, context: CurrentAuth):
     enforce_csrf(request, context)
     secret, url = await reset_mfa(
         db,
