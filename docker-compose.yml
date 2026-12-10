@@ -1,0 +1,151 @@
+name: mailsec-intelligence
+
+x-backend-env: &backend-env
+  MAILSEC_ENVIRONMENT: ${MAILSEC_ENVIRONMENT:-development}
+  MAILSEC_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-mailsec}:${POSTGRES_PASSWORD:-mailsec}@postgres:5432/${POSTGRES_DB:-mailsec}
+  MAILSEC_REDIS_URL: redis://redis:6379/0
+  MAILSEC_SECRET_KEY: ${MAILSEC_SECRET_KEY:-development-only-change-me-before-production}
+  MAILSEC_ALLOWED_HOSTS: ${MAILSEC_ALLOWED_HOSTS:-backend,localhost,127.0.0.1}
+  MAILSEC_SECURE_COOKIES: ${MAILSEC_SECURE_COOKIES:-false}
+  MAILSEC_TELEGRAM_BOT_TOKEN: ${MAILSEC_TELEGRAM_BOT_TOKEN:-}
+  MAILSEC_TELEGRAM_WEBHOOK_SECRET: ${MAILSEC_TELEGRAM_WEBHOOK_SECRET:-}
+  MAILSEC_LOG_LEVEL: ${MAILSEC_LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mailsec}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailsec}
+      POSTGRES_DB: ${POSTGRES_DB:-mailsec}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mailsec} -d ${POSTGRES_DB:-mailsec}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build: ./backend
+    environment: *backend-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build: ./backend
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    environment: *backend-env
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--queues=celery"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  publisher:
+    build: ./backend
+    environment: *backend-env
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--queues=publications", "--concurrency=2"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  scheduler:
+    build: ./backend
+    environment: *backend-env
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=INFO"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  telegram-bot:
+    build: ./backend
+    environment: *backend-env
+    command: ["uvicorn", "app.telegram_bot:app", "--host", "0.0.0.0", "--port", "8001"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_INTERNAL_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./infrastructure/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - backend
+      - telegram-bot
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
