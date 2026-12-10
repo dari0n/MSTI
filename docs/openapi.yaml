@@ -1,0 +1,2021 @@
+openapi: 3.1.0
+info:
+  title: MailSec Intelligence API
+  version: 2.0.0-design.1
+  description: |
+    Исходный контракт REST API v1 для MailSec Intelligence v2.0.
+    Документ описывает проектируемый интерфейс и не означает, что endpoints уже реализованы.
+    Все изменяющие browser-запросы дополнительно требуют X-CSRF-Token.
+    Секреты являются write-only и не присутствуют в response schemas.
+servers:
+  - url: /api/v1
+security:
+  - sessionCookie: []
+tags:
+  - name: Auth
+  - name: Dashboard
+  - name: Vulnerabilities
+  - name: Assets
+  - name: Exploits
+  - name: Correlations
+  - name: Weekly
+  - name: Telegram
+  - name: Agents
+  - name: Sources
+  - name: Moderation
+  - name: Audit
+  - name: Settings
+  - name: Operations
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, format: password, minLength: 1}
+      responses:
+        '200':
+          description: Login completed or MFA required
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mfa_required]
+                properties:
+                  mfa_required: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /auth/mfa/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyMfa
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200': {$ref: '#/components/responses/CurrentUser'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      responses:
+        '200': {$ref: '#/components/responses/CurrentUser'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /dashboard/summary:
+    get:
+      tags: [Dashboard]
+      operationId: getDashboardSummary
+      parameters:
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: timezone, in: query, schema: {type: string, example: Europe/Amsterdam}}
+      responses:
+        '200':
+          description: Aggregated dashboard data
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DashboardSummary'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /vulnerabilities:
+    get:
+      tags: [Vulnerabilities]
+      operationId: listVulnerabilities
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {name: q, in: query, schema: {type: string, maxLength: 200}}
+        - {name: vendor, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
+        - {name: product, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true}
+        - {name: severity, in: query, schema: {type: array, items: {$ref: '#/components/schemas/Priority'}}, style: form, explode: true}
+        - {name: cvss_min, in: query, schema: {type: number, minimum: 0, maximum: 10}}
+        - {name: cvss_max, in: query, schema: {type: number, minimum: 0, maximum: 10}}
+        - {name: exploitation_status, in: query, schema: {type: array, items: {$ref: '#/components/schemas/ExploitationStatus'}}, style: form, explode: true}
+        - {name: kev, in: query, schema: {type: boolean}}
+        - {name: asset_relevance, in: query, schema: {type: array, items: {$ref: '#/components/schemas/RelevanceStatus'}}, style: form, explode: true}
+        - {name: published_from, in: query, schema: {type: string, format: date-time}}
+        - {name: published_to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Vulnerability page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: {$ref: '#/components/schemas/VulnerabilitySummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /vulnerabilities/{id}:
+    get:
+      tags: [Vulnerabilities]
+      operationId: getVulnerability
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Vulnerability details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VulnerabilitySummary'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /vulnerabilities/{id}/sources:
+    get:
+      tags: [Vulnerabilities]
+      operationId: listVulnerabilitySources
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Supporting source items
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/SourceItem'}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /vulnerabilities/{id}/timeline:
+    get:
+      tags: [Vulnerabilities]
+      operationId: getVulnerabilityTimeline
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Unified event timeline
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/TimelineEntry'}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /vulnerabilities/{id}/reanalyze:
+    post:
+      tags: [Vulnerabilities]
+      operationId: reanalyzeVulnerability
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /advisories:
+    get:
+      tags: [Vulnerabilities]
+      operationId: listAdvisories
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Advisory page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Advisory'}}
+  /advisories/{id}:
+    get:
+      tags: [Vulnerabilities]
+      operationId: getAdvisory
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Advisory details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Advisory'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /news:
+    get:
+      tags: [Vulnerabilities]
+      operationId: listNews
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: News page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/NewsItem'}}
+  /news/{id}:
+    get:
+      tags: [Vulnerabilities]
+      operationId: getNews
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: News details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsItem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Vulnerabilities]
+      operationId: updateNews
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: {type: string}
+                body_markdown: {type: string}
+      responses:
+        '200':
+          description: New editorial revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsItem'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /news/{id}/approve:
+    post:
+      tags: [Moderation]
+      operationId: approveNews
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Approved news
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsItem'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /news/{id}/reject:
+    post:
+      tags: [Moderation]
+      operationId: rejectNews
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Rejected news
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsItem'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /news/{id}/publish:
+    post:
+      tags: [Telegram]
+      operationId: publishNews
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chat_ids: {type: array, items: {type: string, format: uuid}, uniqueItems: true}
+                reason: {type: string, maxLength: 1000}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /assets:
+    get:
+      tags: [Assets]
+      operationId: listAssets
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: environment, in: query, schema: {$ref: '#/components/schemas/Environment'}}
+        - {name: status, in: query, schema: {type: string, enum: [ACTIVE, INACTIVE]}}
+      responses:
+        '200':
+          description: Asset page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Asset'}}
+    post:
+      tags: [Assets]
+      operationId: createAsset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetInput'}
+      responses:
+        '201':
+          description: Created asset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /assets/{id}:
+    get:
+      tags: [Assets]
+      operationId: getAsset
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Asset details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Assets]
+      operationId: updateAsset
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetInput'}
+      responses:
+        '200':
+          description: Updated asset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [Assets]
+      operationId: deleteAsset
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /assets/{id}/history:
+    get:
+      tags: [Assets]
+      operationId: getAssetHistory
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Asset change history
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AuditEntry'}}
+  /assets/{id}/matches:
+    get:
+      tags: [Assets]
+      operationId: getAssetMatches
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Asset match page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/AssetMatch'}}
+  /assets/import:
+    post:
+      tags: [Assets]
+      operationId: importAssets
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                dry_run: {type: boolean, default: true}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+  /assets/export:
+    get:
+      tags: [Assets]
+      operationId: exportAssets
+      responses:
+        '200':
+          description: CSV export with formula-injection protection
+          content:
+            text/csv:
+              schema: {type: string}
+  /assets/{id}/recalculate-matches:
+    post:
+      tags: [Assets]
+      operationId: recalculateAssetMatches
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /asset-matches:
+    get:
+      tags: [Assets]
+      operationId: listAssetMatches
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {name: relevance_status, in: query, schema: {$ref: '#/components/schemas/RelevanceStatus'}}
+      responses:
+        '200':
+          description: Match page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/AssetMatch'}}
+  /asset-matches/{id}:
+    get:
+      tags: [Assets]
+      operationId: getAssetMatch
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Match details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetMatch'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /asset-matches/{id}/review:
+    post:
+      tags: [Assets]
+      operationId: reviewAssetMatch
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, relevance_status, reason]
+              properties:
+                decision: {type: string, enum: [CONFIRM, CORRECT, REJECT]}
+                relevance_status: {$ref: '#/components/schemas/RelevanceStatus'}
+                reason: {type: string, minLength: 3}
+      responses:
+        '200':
+          description: Reviewed match
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetMatch'}
+  /exploits:
+    get:
+      tags: [Exploits]
+      operationId: listExploits
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Exploitation overview
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/ExploitOverview'}}
+  /exploits/{vulnerability_id}:
+    get:
+      tags: [Exploits]
+      operationId: getExploitOverview
+      parameters:
+        - {name: vulnerability_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Current status and evidence summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExploitOverview'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /exploits/{vulnerability_id}/evidence:
+    get:
+      tags: [Exploits]
+      operationId: listExploitEvidence
+      parameters:
+        - {name: vulnerability_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Evidence list
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ExploitEvidence'}}
+    post:
+      tags: [Exploits]
+      operationId: addExploitEvidence
+      parameters:
+        - {name: vulnerability_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExploitEvidenceInput'}
+      responses:
+        '201':
+          description: Evidence created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExploitEvidence'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /kev:
+    get:
+      tags: [Exploits]
+      operationId: listKev
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: KEV records
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/KevRecord'}}
+  /kev/sync:
+    post:
+      tags: [Exploits]
+      operationId: syncKev
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /correlations:
+    get:
+      tags: [Correlations]
+      operationId: listCorrelationEvents
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Intelligence Event page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/CorrelationEvent'}}
+    post:
+      tags: [Correlations]
+      operationId: createCorrelationEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: {type: string}
+                primary_vulnerability_id: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Created event
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationEvent'}
+  /correlations/{id}:
+    get:
+      tags: [Correlations]
+      operationId: getCorrelationEvent
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Event details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationEvent'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /correlations/{id}/history:
+    get:
+      tags: [Correlations]
+      operationId: getCorrelationHistory
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Event history
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AuditEntry'}}
+  /correlations/{id}/links:
+    post:
+      tags: [Correlations]
+      operationId: createCorrelationLink
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type, target_id, reason]
+              properties:
+                target_type: {type: string, enum: [VULNERABILITY, ADVISORY, SOURCE_ITEM]}
+                target_id: {type: string, format: uuid}
+                reason: {type: string, minLength: 3}
+      responses:
+        '201':
+          description: Link created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationLink'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /correlations/{id}/links/{link_id}:
+    delete:
+      tags: [Correlations]
+      operationId: deleteCorrelationLink
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: link_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /correlations/{id}/merge:
+    post:
+      tags: [Correlations]
+      operationId: mergeCorrelationEvents
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_event_id, reason]
+              properties:
+                source_event_id: {type: string, format: uuid}
+                reason: {type: string, minLength: 3}
+      responses:
+        '200':
+          description: Target event after merge
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationEvent'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /correlations/{id}/split:
+    post:
+      tags: [Correlations]
+      operationId: splitCorrelationEvent
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [link_ids, reason]
+              properties:
+                link_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
+                reason: {type: string, minLength: 3}
+      responses:
+        '201':
+          description: New event created by split
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationEvent'}
+  /correlations/review-queue:
+    get:
+      tags: [Correlations]
+      operationId: listCorrelationReviewQueue
+      responses:
+        '200':
+          description: Correlation candidates requiring review
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/CorrelationLink'}}
+  /correlations/review-queue/{candidate_id}/resolve:
+    post:
+      tags: [Correlations]
+      operationId: resolveCorrelationCandidate
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, reason]
+              properties:
+                decision: {type: string, enum: [ACCEPT, REJECT]}
+                reason: {type: string, minLength: 3}
+      responses:
+        '200':
+          description: Resolved candidate
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorrelationLink'}
+  /timelines/{event_id}:
+    get:
+      tags: [Correlations]
+      operationId: getEventTimeline
+      parameters:
+        - {name: event_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Event timeline
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/TimelineEntry'}}
+  /weekly-reports:
+    get:
+      tags: [Weekly]
+      operationId: listWeeklyReports
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Report archive
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/WeeklyReport'}}
+    post:
+      tags: [Weekly]
+      operationId: createWeeklyReport
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [period_start, period_end, timezone, language]
+              properties:
+                period_start: {type: string, format: date-time}
+                period_end: {type: string, format: date-time}
+                timezone: {type: string, example: Europe/Amsterdam}
+                language: {type: string, example: ru}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /weekly-reports/{id}:
+    get:
+      tags: [Weekly]
+      operationId: getWeeklyReport
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Report details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklyReport'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Weekly]
+      operationId: updateWeeklyReport
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: {type: string}
+                content_markdown: {type: string}
+      responses:
+        '200':
+          description: New report revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklyReport'}
+  /weekly-reports/{id}/generate:
+    post:
+      tags: [Weekly]
+      operationId: generateWeeklyReport
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /weekly-reports/{id}/approve:
+    post:
+      tags: [Weekly]
+      operationId: approveWeeklyReport
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Approved report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklyReport'}
+  /weekly-reports/{id}/publish:
+    post:
+      tags: [Weekly]
+      operationId: publishWeeklyReport
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chat_ids: {type: array, items: {type: string, format: uuid}}
+                reason: {type: string}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /weekly-reports/{id}/export:
+    get:
+      tags: [Weekly]
+      operationId: exportWeeklyReport
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: format, in: query, required: true, schema: {type: string, enum: [pdf, markdown]}}
+      responses:
+        '200':
+          description: Report export
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+            text/markdown:
+              schema: {type: string}
+  /weekly-reports/{id}/compare:
+    get:
+      tags: [Weekly]
+      operationId: compareWeeklyReports
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: other_id, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Structured report comparison
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /weekly-reports/schedules:
+    get:
+      tags: [Weekly]
+      operationId: listWeeklySchedules
+      responses:
+        '200':
+          description: Weekly schedules
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/WeeklySchedule'}}
+  /weekly-reports/schedules/{id}:
+    patch:
+      tags: [Weekly]
+      operationId: updateWeeklySchedule
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WeeklySchedule'}
+      responses:
+        '200':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WeeklySchedule'}
+  /telegram/chats:
+    get:
+      tags: [Telegram]
+      operationId: listTelegramChats
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Whitelisted chats
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/TelegramChat'}}
+    post:
+      tags: [Telegram]
+      operationId: createTelegramChat
+      description: Creates a chat in disabled state regardless of requested settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [telegram_chat_id, title]
+              properties:
+                telegram_chat_id: {type: integer, format: int64}
+                title: {type: string}
+                description: {type: string}
+      responses:
+        '201':
+          description: Disabled chat created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /telegram/chats/{id}:
+    get:
+      tags: [Telegram]
+      operationId: getTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Chat details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Telegram]
+      operationId: updateTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: {type: string}
+                description: {type: string}
+                settings: {$ref: '#/components/schemas/ChatSettings'}
+      responses:
+        '200':
+          description: Updated chat
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+    delete:
+      tags: [Telegram]
+      operationId: deleteTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+  /telegram/chats/{id}/enable:
+    post:
+      tags: [Telegram]
+      operationId: enableTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Enabled chat
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+  /telegram/chats/{id}/disable:
+    post:
+      tags: [Telegram]
+      operationId: disableTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Disabled chat
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+  /telegram/chats/{id}/block:
+    post:
+      tags: [Telegram]
+      operationId: blockTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked_until, reason]
+              properties:
+                blocked_until: {type: string, format: date-time}
+                reason: {type: string, minLength: 3}
+      responses:
+        '200':
+          description: Temporarily blocked chat
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TelegramChat'}
+  /telegram/chats/{id}/test:
+    post:
+      tags: [Telegram]
+      operationId: testTelegramChat
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /telegram/chats/{id}/publications:
+    get:
+      tags: [Telegram]
+      operationId: listChatPublications
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Chat publication history
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Publication'}}
+  /telegram/publications:
+    get:
+      tags: [Telegram]
+      operationId: listPublications
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Publication outbox/history
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Publication'}}
+  /telegram/publications/{id}:
+    get:
+      tags: [Telegram]
+      operationId: getPublication
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Publication and attempts
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Publication'}
+  /telegram/publications/{id}/retry:
+    post:
+      tags: [Telegram]
+      operationId: retryPublication
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /telegram/publications/{id}/republish:
+    post:
+      tags: [Telegram]
+      operationId: republishPublication
+      description: Creates a new audited manual delivery key and repeats whitelist enforcement.
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /agents:
+    get:
+      tags: [Agents]
+      operationId: listAgents
+      responses:
+        '200':
+          description: Agent registry and status
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Agent'}}
+  /agents/{id}:
+    get:
+      tags: [Agents]
+      operationId: getAgent
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Agent details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+    patch:
+      tags: [Agents]
+      operationId: updateAgent
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: {type: boolean}
+                schedule: {type: string}
+                model: {type: string}
+                timeout_seconds: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Updated agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+  /agents/{id}/run:
+    post:
+      tags: [Agents]
+      operationId: runAgent
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /agents/{id}/enable:
+    post:
+      tags: [Agents]
+      operationId: enableAgent
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Enabled agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+  /agents/{id}/disable:
+    post:
+      tags: [Agents]
+      operationId: disableAgent
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Disabled agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+  /agents/{id}/runs:
+    get:
+      tags: [Agents]
+      operationId: listAgentRuns
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Agent run history
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AgentRun'}}
+  /agents/{id}/prompts:
+    get:
+      tags: [Agents]
+      operationId: listAgentPrompts
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Prompt versions
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/PromptVersion'}}
+    post:
+      tags: [Agents]
+      operationId: createAgentPrompt
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [system_prompt, task_prompt]
+              properties:
+                system_prompt: {type: string}
+                task_prompt: {type: string}
+      responses:
+        '201':
+          description: New immutable prompt version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PromptVersion'}
+  /agents/{id}/prompts/{prompt_id}/activate:
+    post:
+      tags: [Agents]
+      operationId: activateAgentPrompt
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: prompt_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Activated prompt
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PromptVersion'}
+  /sources:
+    get:
+      tags: [Sources]
+      operationId: listSources
+      responses:
+        '200':
+          description: Sources and health
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Source'}}
+    post:
+      tags: [Sources]
+      operationId: createSource
+      description: Creates a source in disabled state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SourceInput'}
+      responses:
+        '201':
+          description: Disabled source created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+  /sources/{id}:
+    get:
+      tags: [Sources]
+      operationId: getSource
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Source metadata without secrets
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+    patch:
+      tags: [Sources]
+      operationId: updateSource
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SourceInput'}
+      responses:
+        '200':
+          description: Updated source
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+    delete:
+      tags: [Sources]
+      operationId: deleteSource
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+  /sources/{id}/enable:
+    post:
+      tags: [Sources]
+      operationId: enableSource
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Enabled source
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+  /sources/{id}/disable:
+    post:
+      tags: [Sources]
+      operationId: disableSource
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Disabled source
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Source'}
+  /sources/{id}/test:
+    post:
+      tags: [Sources]
+      operationId: testSource
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /sources/{id}/sync:
+    post:
+      tags: [Sources]
+      operationId: syncSource
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202': {$ref: '#/components/responses/AcceptedOperation'}
+  /sources/{id}/history:
+    get:
+      tags: [Sources]
+      operationId: getSourceHistory
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Fetch history
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/SourceFetch'}}
+  /sources/{id}/items:
+    get:
+      tags: [Sources]
+      operationId: listSourceItems
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Source item page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/SourceItem'}}
+  /moderation:
+    get:
+      tags: [Moderation]
+      operationId: listModerationQueue
+      responses:
+        '200':
+          description: Moderation queue
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ModerationItem'}}
+  /moderation/{id}:
+    get:
+      tags: [Moderation]
+      operationId: getModerationItem
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Moderation details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationItem'}
+  /moderation/{id}/approve:
+    post:
+      tags: [Moderation]
+      operationId: approveModerationItem
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Approved item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationItem'}
+  /moderation/{id}/reject:
+    post:
+      tags: [Moderation]
+      operationId: rejectModerationItem
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '200':
+          description: Rejected item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationItem'}
+  /moderation/{id}/assign:
+    post:
+      tags: [Moderation]
+      operationId: assignModerationItem
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignee_user_id]
+              properties:
+                assignee_user_id: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Assigned item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationItem'}
+  /audit:
+    get:
+      tags: [Audit]
+      operationId: listAuditLogs
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200':
+          description: Audit page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/AuditEntry'}}
+  /audit/{id}:
+    get:
+      tags: [Audit]
+      operationId: getAuditLog
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Redacted audit details
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuditEntry'}
+  /settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      responses:
+        '200':
+          description: Non-secret settings and secret configuration metadata
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values, reason]
+              properties:
+                values: {type: object, additionalProperties: true}
+                reason: {type: string, minLength: 3}
+      responses:
+        '200':
+          description: Updated non-secret settings
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /settings/secrets/{key}:
+    put:
+      tags: [Settings]
+      operationId: putSecret
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value, reason]
+              properties:
+                value: {type: string, format: password, minLength: 1}
+                reason: {type: string, minLength: 3}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+    delete:
+      tags: [Settings]
+      operationId: deleteSecret
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody: {$ref: '#/components/requestBodies/ActionReason'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+  /operations/{id}:
+    get:
+      tags: [Operations]
+      operationId: getOperation
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200':
+          description: Async operation status
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Operation'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: mailsec_session
+      description: Secure HttpOnly server-side session. Mutating browser requests also require X-CSRF-Token.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 200}
+  requestBodies:
+    ActionReason:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            properties:
+              reason: {type: string, minLength: 3, maxLength: 1000}
+  responses:
+    NoContent:
+      description: Successful operation without response body
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unauthorized:
+      description: Authentication required, expired, or MFA incomplete
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Forbidden:
+      description: Permission or CSRF check failed
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: Version, state, or idempotency conflict
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    ValidationError:
+      description: Semantic validation failed
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        Retry-After:
+          schema: {type: integer, minimum: 0}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PayloadTooLarge:
+      description: Upload exceeds configured limit
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    AcceptedOperation:
+      description: Asynchronous operation accepted
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Operation'}
+    CurrentUser:
+      description: Current user and permissions
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CurrentUser'}
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code, request_id]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        code: {type: string}
+        request_id: {type: string}
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: {type: string}
+              code: {type: string}
+              message: {type: string}
+    Page:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {}}
+        next_cursor: {type: string}
+        total: {type: integer, minimum: 0}
+    Priority:
+      type: string
+      enum: [CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL]
+    ExploitationStatus:
+      type: string
+      enum: [UNKNOWN, NO_EVIDENCE, POC_AVAILABLE, EXPLOIT_REPORTED, EXPLOIT_CONFIRMED, KEV_LISTED]
+    RelevanceStatus:
+      type: string
+      enum: [DIRECT_MATCH, POTENTIAL_MATCH, RELATED, NOT_AFFECTED, UNKNOWN]
+    Environment:
+      type: string
+      enum: [PRODUCTION, TEST, DEVELOPMENT]
+    Uuid:
+      type: string
+      format: uuid
+    CurrentUser:
+      type: object
+      required: [id, email, roles, permissions, mfa_enabled]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string, format: email}
+        roles: {type: array, items: {type: string}}
+        permissions: {type: array, items: {type: string}}
+        mfa_enabled: {type: boolean}
+    Operation:
+      type: object
+      required: [operation_id, status]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED]}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        status_url: {type: string}
+        result_ref: {type: string}
+        error: {type: string}
+    DashboardSummary:
+      type: object
+      properties:
+        total_vulnerabilities: {type: integer, minimum: 0}
+        new_cve_24h: {type: integer, minimum: 0}
+        severity_counts:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        confirmed_exploitations: {type: integer, minimum: 0}
+        new_kev_records: {type: integer, minimum: 0}
+        affected_assets: {type: integer, minimum: 0}
+        open_events: {type: integer, minimum: 0}
+        source_health:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+    VulnerabilitySummary:
+      type: object
+      required: [id, title, internal_priority, exploitation_status, kev_listed]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        cve_id: {type: string, pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'}
+        title: {type: string}
+        official_cvss: {type: number, minimum: 0, maximum: 10}
+        cvss_version: {type: string}
+        internal_priority: {$ref: '#/components/schemas/Priority'}
+        exploitation_status: {$ref: '#/components/schemas/ExploitationStatus'}
+        kev_listed: {type: boolean}
+        event_id: {$ref: '#/components/schemas/Uuid'}
+        event_status: {type: string}
+        asset_relevance_summary:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        published_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    AssetInput:
+      type: object
+      required: [vendor, product, version, environment, criticality, status]
+      properties:
+        vendor: {type: string, minLength: 1}
+        product: {type: string, minLength: 1}
+        version: {type: string, minLength: 1, description: Product version, not optimistic-lock version}
+        edition: {type: string}
+        environment: {$ref: '#/components/schemas/Environment'}
+        criticality: {$ref: '#/components/schemas/Priority'}
+        business_unit: {type: string}
+        description: {type: string}
+        status: {type: string, enum: [ACTIVE, INACTIVE]}
+        eol_status: {type: string, enum: [SUPPORTED, END_OF_LIFE, UNKNOWN]}
+    Asset:
+      allOf:
+        - {$ref: '#/components/schemas/AssetInput'}
+        - type: object
+          required: [id, resource_version, created_at, updated_at]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+            resource_version: {type: integer, minimum: 1}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    AssetMatch:
+      type: object
+      required: [id, asset_id, vulnerability_id, relevance_status, match_confidence, algorithm_version, reasons]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        asset_id: {$ref: '#/components/schemas/Uuid'}
+        vulnerability_id: {$ref: '#/components/schemas/Uuid'}
+        relevance_status: {$ref: '#/components/schemas/RelevanceStatus'}
+        match_confidence: {type: number, minimum: 0, maximum: 1}
+        algorithm_version: {type: string}
+        reasons: {type: array, items: {type: string}}
+        manual_review_required: {type: boolean}
+        created_at: {type: string, format: date-time}
+    ExploitOverview:
+      type: object
+      required: [vulnerability_id, status, exploit_confirmed, kev_listed, priority]
+      properties:
+        vulnerability_id: {$ref: '#/components/schemas/Uuid'}
+        status: {$ref: '#/components/schemas/ExploitationStatus'}
+        exploit_confirmed: {type: boolean}
+        kev_listed: {type: boolean}
+        priority: {type: string, enum: [ACTIVE_EXPLOITATION, CONFIRMED_EXPLOIT, PUBLIC_POC, NO_KNOWN_EXPLOIT, UNKNOWN]}
+        evidence_count: {type: integer, minimum: 0}
+        updated_at: {type: string, format: date-time}
+    ExploitEvidenceInput:
+      type: object
+      required: [source_url, evidence_type, source_published_at, observed_activity]
+      properties:
+        source_url: {type: string, format: uri}
+        evidence_type: {type: string, enum: [POC, REPORTED, CONFIRMED, KEV, VENDOR_INCIDENT]}
+        source_published_at: {type: string, format: date-time}
+        observed_activity: {type: string, minLength: 3}
+        evidence_excerpt: {type: string, minLength: 3}
+        geography: {type: object, additionalProperties: true}
+    ExploitEvidence:
+      allOf:
+        - {$ref: '#/components/schemas/ExploitEvidenceInput'}
+        - type: object
+          required: [id, vulnerability_id, confidence, discovered_at]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+            vulnerability_id: {$ref: '#/components/schemas/Uuid'}
+            confidence: {type: string, enum: [LOW, MEDIUM, HIGH]}
+            discovered_at: {type: string, format: date-time}
+    KevRecord:
+      type: object
+      required: [cve_id, date_added, required_action]
+      properties:
+        cve_id: {type: string}
+        date_added: {type: string, format: date}
+        due_date: {type: string, format: date}
+        required_action: {type: string}
+        known_ransomware_use: {type: string}
+    CorrelationEvent:
+      type: object
+      required: [id, title, status, current_priority, revision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        primary_vulnerability_id: {$ref: '#/components/schemas/Uuid'}
+        title: {type: string}
+        status: {type: string, enum: [DISCOVERED, ANALYZING, CONFIRMED, PATCH_AVAILABLE, EXPLOIT_REPORTED, EXPLOIT_CONFIRMED, MITIGATION_AVAILABLE, RESOLVED, CLOSED]}
+        current_priority: {$ref: '#/components/schemas/Priority'}
+        revision: {type: integer, minimum: 1}
+        first_seen_at: {type: string, format: date-time}
+        last_activity_at: {type: string, format: date-time}
+    CorrelationLink:
+      type: object
+      required: [id, event_id, target_type, target_id, method, confidence]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        event_id: {$ref: '#/components/schemas/Uuid'}
+        target_type: {type: string, enum: [VULNERABILITY, ADVISORY, SOURCE_ITEM]}
+        target_id: {$ref: '#/components/schemas/Uuid'}
+        method: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        created_at: {type: string, format: date-time}
+    TimelineEntry:
+      type: object
+      required: [id, event_id, event_type, occurred_at, title]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        event_id: {$ref: '#/components/schemas/Uuid'}
+        event_type: {type: string}
+        occurred_at: {type: string, format: date-time}
+        title: {type: string}
+        description: {type: string}
+        source_item_id: {$ref: '#/components/schemas/Uuid'}
+    Advisory:
+      type: object
+      required: [id, vendor, external_advisory_id, title, url]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        vendor: {type: string}
+        external_advisory_id: {type: string}
+        title: {type: string}
+        url: {type: string, format: uri}
+        published_at: {type: string, format: date-time}
+    NewsItem:
+      type: object
+      required: [id, event_id, revision, kind, language, title, body_markdown, status]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        event_id: {$ref: '#/components/schemas/Uuid'}
+        revision: {type: integer, minimum: 1}
+        kind: {type: string, enum: [NEW_CVE, CRITICAL_VULNERABILITY, EXPLOIT_ALERT, ASSET_MATCH, VULNERABILITY_UPDATE, SECURITY_ADVISORY]}
+        language: {type: string}
+        title: {type: string}
+        body_markdown: {type: string}
+        status: {type: string, enum: [DRAFT, QA_FAILED, PENDING_APPROVAL, APPROVED, REJECTED, PUBLISHED]}
+    WeeklyReport:
+      type: object
+      required: [id, period_start, period_end, timezone, language, status, revision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        period_start: {type: string, format: date-time}
+        period_end: {type: string, format: date-time}
+        timezone: {type: string}
+        language: {type: string}
+        title: {type: string}
+        content_markdown: {type: string}
+        status: {type: string, enum: [QUEUED, GENERATING, DRAFT, PENDING_APPROVAL, APPROVED, PUBLISHED, FAILED]}
+        revision: {type: integer, minimum: 1}
+        structured_totals: {type: object, additionalProperties: true}
+    WeeklySchedule:
+      type: object
+      required: [enabled, day, time, timezone, language]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        enabled: {type: boolean}
+        day: {type: string, enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]}
+        time: {type: string, pattern: '^[0-2][0-9]:[0-5][0-9]$'}
+        timezone: {type: string}
+        language: {type: string}
+        minimum_priority: {$ref: '#/components/schemas/Priority'}
+        chat_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}}
+    ChatSettings:
+      type: object
+      properties:
+        language: {type: string, default: ru}
+        severity: {type: array, items: {$ref: '#/components/schemas/Priority'}, uniqueItems: true}
+        categories: {type: array, items: {type: string}}
+        asset_relevance: {type: array, items: {$ref: '#/components/schemas/RelevanceStatus'}}
+        exploit_intelligence:
+          type: object
+          properties:
+            confirmed: {type: boolean}
+            kev: {type: boolean}
+            public_poc: {type: boolean}
+        smart_correlation:
+          type: object
+          properties:
+            enabled: {type: boolean}
+            notify_on_status_change: {type: boolean}
+        weekly_digest: {$ref: '#/components/schemas/WeeklySchedule'}
+        publication_mode: {type: string, enum: [AUTOMATIC, APPROVAL_REQUIRED]}
+        publication_frequency_seconds: {type: integer, minimum: 0}
+    TelegramChat:
+      type: object
+      required: [id, telegram_chat_id, title, enabled, settings, resource_version]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        telegram_chat_id: {type: integer, format: int64}
+        title: {type: string}
+        description: {type: string}
+        enabled: {type: boolean}
+        blocked_until: {type: string, format: date-time}
+        settings: {$ref: '#/components/schemas/ChatSettings'}
+        resource_version: {type: integer, minimum: 1}
+    Publication:
+      type: object
+      required: [id, chat_id, delivery_key, status, attempt_count]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        chat_id: {$ref: '#/components/schemas/Uuid'}
+        news_item_id: {$ref: '#/components/schemas/Uuid'}
+        weekly_report_id: {$ref: '#/components/schemas/Uuid'}
+        delivery_key: {type: string}
+        status: {type: string, enum: [PENDING, APPROVED, SENDING, SENT, BLOCKED, RETRY_SCHEDULED, FAILED, UNKNOWN, CANCELLED]}
+        attempt_count: {type: integer, minimum: 0}
+        telegram_message_id: {type: integer, format: int64}
+        next_attempt_at: {type: string, format: date-time}
+        sent_at: {type: string, format: date-time}
+    Agent:
+      type: object
+      required: [id, code, enabled]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        code: {type: string}
+        enabled: {type: boolean}
+        schedule: {type: string}
+        model: {type: string}
+        last_run_at: {type: string, format: date-time}
+        last_error: {type: string}
+        processed_events: {type: integer, minimum: 0}
+        token_usage: {type: integer, minimum: 0}
+    AgentRun:
+      type: object
+      required: [id, agent_id, status, started_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        agent_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED]}
+        model: {type: string}
+        prompt_version: {type: string}
+        input_tokens: {type: integer, minimum: 0}
+        output_tokens: {type: integer, minimum: 0}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        error: {type: string}
+    PromptVersion:
+      type: object
+      required: [id, agent_id, version, system_prompt, task_prompt, active]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        agent_id: {$ref: '#/components/schemas/Uuid'}
+        version: {type: integer, minimum: 1}
+        system_prompt: {type: string}
+        task_prompt: {type: string}
+        active: {type: boolean}
+        created_at: {type: string, format: date-time}
+    SourceInput:
+      type: object
+      required: [name, type, base_url, poll_interval_seconds]
+      properties:
+        name: {type: string}
+        type: {type: string, enum: [REST_API, RSS_ATOM, JSON_FEED, GITHUB_API, SECURITY_ADVISORY, CERT_BULLETIN]}
+        base_url: {type: string, format: uri}
+        poll_interval_seconds: {type: integer, minimum: 30}
+        config: {type: object, additionalProperties: true, description: Non-secret connector configuration}
+        credentials: {type: object, additionalProperties: true, writeOnly: true}
+    Source:
+      type: object
+      required: [id, name, type, base_url, enabled, poll_interval_seconds, resource_version]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string}
+        type: {type: string}
+        base_url: {type: string, format: uri}
+        enabled: {type: boolean}
+        poll_interval_seconds: {type: integer}
+        credentials:
+          type: object
+          readOnly: true
+          properties:
+            is_configured: {type: boolean}
+            updated_at: {type: string, format: date-time}
+        health:
+          type: object
+          properties:
+            status: {type: string, enum: [HEALTHY, DEGRADED, FAILED, UNKNOWN]}
+            last_success_at: {type: string, format: date-time}
+            last_error_at: {type: string, format: date-time}
+            consecutive_failures: {type: integer, minimum: 0}
+        resource_version: {type: integer, minimum: 1}
+    SourceItem:
+      type: object
+      required: [id, source_id, canonical_url, content_hash, fetched_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        source_id: {$ref: '#/components/schemas/Uuid'}
+        external_id: {type: string}
+        canonical_url: {type: string, format: uri}
+        content_hash: {type: string}
+        source_published_at: {type: string, format: date-time}
+        fetched_at: {type: string, format: date-time}
+    SourceFetch:
+      type: object
+      required: [id, source_id, status, started_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        source_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string}
+        http_status: {type: integer}
+        items_found: {type: integer, minimum: 0}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        error: {type: string}
+    ModerationItem:
+      type: object
+      required: [id, target_type, target_id, status]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        target_type: {type: string, enum: [NEWS, WEEKLY_REPORT, CORRELATION, ANALYSIS]}
+        target_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [PENDING, ASSIGNED, APPROVED, REJECTED, CANCELLED]}
+        qa_errors: {type: array, items: {type: string}}
+        assignee_user_id: {$ref: '#/components/schemas/Uuid'}
+        created_at: {type: string, format: date-time}
+    AuditEntry:
+      type: object
+      required: [id, actor_type, action, target_type, target_id, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        actor_user_id: {$ref: '#/components/schemas/Uuid'}
+        actor_type: {type: string, enum: [USER, SYSTEM, AGENT, TELEGRAM]}
+        action: {type: string}
+        target_type: {type: string}
+        target_id: {type: string}
+        reason: {type: string}
+        request_id: {type: string}
+        before_json: {type: object, additionalProperties: true, description: Redacted diff without secrets}
+        after_json: {type: object, additionalProperties: true, description: Redacted diff without secrets}
+        created_at: {type: string, format: date-time}
