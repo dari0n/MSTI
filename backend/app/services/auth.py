@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import pyotp
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -52,6 +52,7 @@ class SessionTokens:
     raw_token: str
     csrf_token: str
     mfa_required: bool
+    mfa_setup_required: bool = False
 
 
 def _as_aware(value):
@@ -73,6 +74,7 @@ async def create_session(
     user: User,
     *,
     mfa_verified: bool,
+    mfa_setup_required: bool = False,
     user_agent: str | None,
     ip_address: str | None,
 ) -> SessionTokens:
@@ -95,7 +97,7 @@ async def create_session(
     )
     db.add(session)
     await db.commit()
-    return SessionTokens(raw_token, csrf_token, not mfa_verified)
+    return SessionTokens(raw_token, csrf_token, not mfa_verified, mfa_setup_required)
 
 
 async def login(
@@ -114,12 +116,15 @@ async def login(
     user = result.scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(user.password_hash, password):
         raise unauthorized("Invalid email or password")
-    mfa_required = bool(user.mfa and user.mfa.enabled)
+    mfa_enabled = bool(user.mfa and user.mfa.enabled)
+    admin_requires_mfa = any(role.code == "ADMIN" for role in user.roles)
+    mfa_required = mfa_enabled or admin_requires_mfa
     tokens = await create_session(
         db,
         settings,
         user,
         mfa_verified=not mfa_required,
+        mfa_setup_required=mfa_required and not mfa_enabled,
         user_agent=user_agent,
         ip_address=ip_address,
     )
@@ -187,6 +192,19 @@ def secrets_compare(left: str, right: str) -> bool:
     return hmac.compare_digest(left, right)
 
 
+async def complete_session(
+    db: AsyncSession, settings: Settings, context: AuthContext
+) -> SessionTokens:
+    raw_token = generate_token()
+    csrf_token = generate_token()
+    context.session.token_hash = hash_token(raw_token)
+    context.session.csrf_hash = hash_token(csrf_token)
+    context.session.mfa_verified = True
+    context.session.expires_at = utcnow() + timedelta(hours=settings.session_ttl_hours)
+    await db.commit()
+    return SessionTokens(raw_token, csrf_token, False)
+
+
 async def verify_mfa(
     db: AsyncSession,
     settings: Settings,
@@ -207,14 +225,7 @@ async def verify_mfa(
         credential.recovery_code_hashes = [
             value for value in credential.recovery_code_hashes if value != used_recovery
         ]
-    raw_token = generate_token()
-    csrf_token = generate_token()
-    context.session.token_hash = hash_token(raw_token)
-    context.session.csrf_hash = hash_token(csrf_token)
-    context.session.mfa_verified = True
-    context.session.expires_at = utcnow() + timedelta(hours=settings.session_ttl_hours)
-    await db.commit()
-    return SessionTokens(raw_token, csrf_token, False)
+    return await complete_session(db, settings, context)
 
 
 async def rotate_csrf(db: AsyncSession, context: AuthContext) -> str:
@@ -263,6 +274,49 @@ async def confirm_mfa(
     credential.last_totp_counter = None
     await db.commit()
     return recovery_codes
+
+
+async def reset_mfa(
+    db: AsyncSession,
+    settings: Settings,
+    context: AuthContext,
+    *,
+    password: str,
+    reason: str,
+) -> tuple[str, str]:
+    from app.services.audit import add_audit
+
+    credential = context.user.mfa
+    if credential is None or not credential.enabled:
+        raise conflict("MFA_NOT_ENABLED", "MFA is not enabled")
+    if not verify_password(context.user.password_hash, password):
+        raise unauthorized("Invalid password")
+    credential.enabled = False
+    credential.secret_ciphertext = None
+    credential.pending_secret_ciphertext = None
+    credential.recovery_code_hashes = []
+    credential.last_totp_counter = None
+    await db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == context.user.id, AuthSession.id != context.session.id)
+        .values(revoked_at=utcnow())
+    )
+    context.session.mfa_verified = False
+    context.session.expires_at = utcnow() + timedelta(
+        minutes=settings.pre_mfa_session_ttl_minutes
+    )
+    await add_audit(
+        db,
+        actor_user_id=context.user.id,
+        action="auth.mfa.reset",
+        target_type="user",
+        target_id=str(context.user.id),
+        before={"mfa_enabled": True},
+        after={"mfa_enabled": False, "other_sessions_revoked": True},
+        reason=reason,
+    )
+    await db.commit()
+    return await enroll_mfa(db, settings, context)
 
 
 async def disable_mfa(

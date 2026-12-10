@@ -10,6 +10,7 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
     mfa_required: bool
+    mfa_setup_required: bool = False
     csrf_token: str
     user: "UserOut | None" = None
 
@@ -38,8 +39,15 @@ class MFAEnrollResponse(BaseModel):
 
 class MFAConfirmResponse(BaseModel):
     recovery_codes: list[str]
+    user: UserOut
+    csrf_token: str
 
 
 class MFADisableRequest(BaseModel):
     password: str = Field(min_length=1)
     code: str = Field(min_length=6, max_length=32)
+
+
+class MFAResetRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+    reason: str = Field(min_length=3, max_length=1000)

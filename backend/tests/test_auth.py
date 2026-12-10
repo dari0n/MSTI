@@ -91,3 +91,87 @@ async def test_admin_cannot_disable_mandatory_mfa(client, app, admin_auth):
     )
     assert response.status_code == 403
     assert response.json()["code"] == "MFA_REQUIRED_FOR_ADMIN"
+
+
+async def test_first_login_enrollment(client, app, admin_auth):
+    async with app.state.sessionmaker() as db:
+        from app.cli import seed_admin
+
+        await seed_admin(
+            db,
+            app.state.settings,
+            "new-admin@example.com",
+            TEST_PASSWORD,
+            require_enrollment=True,
+        )
+    await client.post("/api/v1/auth/logout", headers=admin_auth)
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "new-admin@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+    assert response.json()["mfa_setup_required"] is True
+    csrf = response.json()["csrf_token"]
+    assert (await client.get("/api/v1/dashboard/summary")).status_code == 401
+    response = await client.post("/api/v1/auth/mfa/enroll", headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 200
+    secret = response.json()["secret"]
+    assert response.json()["otpauth_url"].startswith("otpauth://totp/")
+    response = await client.post(
+        "/api/v1/auth/mfa/confirm",
+        json={"code": pyotp.TOTP(secret).now()},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["recovery_codes"]) == 8
+    assert response.json()["user"]["mfa_enabled"] is True
+    assert (await client.get("/api/v1/dashboard/summary")).status_code == 200
+
+
+async def test_mfa_reset_requires_password_and_reenrollment(client, app, admin_auth):
+    admin = app.state.test_admin
+    response = await client.post(
+        "/api/v1/auth/mfa/reset",
+        json={"password": "wrong", "reason": "Lost authenticator device"},
+        headers=admin_auth,
+    )
+    assert response.status_code == 401
+    response = await client.post(
+        "/api/v1/auth/mfa/reset",
+        json={"password": admin["password"], "reason": "Lost authenticator device"},
+        headers=admin_auth,
+    )
+    assert response.status_code == 200
+    new_secret = response.json()["secret"]
+    assert new_secret != admin["secret"]
+    assert (await client.get("/api/v1/dashboard/summary")).status_code == 401
+    response = await client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"code": pyotp.TOTP(admin["secret"]).now()},
+        headers=admin_auth,
+    )
+    assert response.status_code == 409
+    response = await client.post(
+        "/api/v1/auth/mfa/confirm",
+        json={"code": pyotp.TOTP(new_secret).now()},
+        headers=admin_auth,
+    )
+    assert response.status_code == 200
+    assert len(response.json()["recovery_codes"]) == 8
+    assert (await client.get("/api/v1/dashboard/summary")).status_code == 200
+    response = await client.get("/api/v1/audit")
+    assert response.status_code == 200
+    reset_entries = [item for item in response.json() if item["action"] == "auth.mfa.reset"]
+    assert reset_entries
+    assert new_secret not in str(reset_entries)
+    async with app.state.sessionmaker() as db:
+        from sqlalchemy import func, select
+
+        from app.models.auth import AuthSession
+
+        active = await db.scalar(
+            select(func.count())
+            .select_from(AuthSession)
+            .where(AuthSession.user_id == admin["id"], AuthSession.revoked_at.is_(None))
+        )
+        assert active == 1

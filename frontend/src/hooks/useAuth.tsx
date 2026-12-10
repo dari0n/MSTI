@@ -2,13 +2,17 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, setCsrfToken } from '@/lib/api'
-import type { LoginResult, Session, User } from '@/types'
+import type { LoginResult, MFAConfirmation, MFAEnrollment, Session, User } from '@/types'
 
 interface AuthValue {
   user: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<LoginResult>
   verifyMfa: (code: string) => Promise<void>
+  enrollMfa: () => Promise<MFAEnrollment>
+  confirmMfa: (code: string) => Promise<MFAConfirmation>
+  completeMfa: (result: MFAConfirmation) => void
+  resetMfa: (password: string, reason: string) => Promise<MFAEnrollment>
   logout: () => Promise<void>
 }
 
@@ -49,13 +53,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(session.user)
   }
 
+  async function enrollMfa() {
+    return api.post<MFAEnrollment>('/auth/mfa/enroll')
+  }
+
+  async function confirmMfa(code: string) {
+    const result = await api.post<MFAConfirmation>('/auth/mfa/confirm', { code })
+    setCsrfToken(result.csrf_token)
+    return result
+  }
+
+  function completeMfa(result: MFAConfirmation) {
+    setCsrfToken(result.csrf_token)
+    setUser(result.user)
+  }
+
+  async function resetMfa(password: string, reason: string) {
+    return api.post<MFAEnrollment>('/auth/mfa/reset', { password, reason })
+  }
+
   async function logout() {
     await api.post<void>('/auth/logout')
     setCsrfToken('')
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, verifyMfa, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, loading, login, verifyMfa, enrollMfa, confirmMfa, completeMfa, resetMfa, logout }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {

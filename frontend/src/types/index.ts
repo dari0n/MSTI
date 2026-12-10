@@ -13,8 +13,20 @@ export interface Session {
 
 export interface LoginResult {
   mfa_required: boolean
+  mfa_setup_required: boolean
   csrf_token: string
   user: User | null
+}
+
+export interface MFAEnrollment {
+  secret: string
+  otpauth_url: string
+}
+
+export interface MFAConfirmation {
+  recovery_codes: string[]
+  user: User
+  csrf_token: string
 }
 
 export interface ChatSettings {

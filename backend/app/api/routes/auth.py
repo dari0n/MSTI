@@ -9,14 +9,17 @@ from app.schemas.auth import (
     MFAConfirmResponse,
     MFADisableRequest,
     MFAEnrollResponse,
+    MFAResetRequest,
     MFAVerifyRequest,
 )
 from app.services.auth import (
+    complete_session,
     confirm_mfa,
     disable_mfa,
     enroll_mfa,
     login,
     logout,
+    reset_mfa,
     rotate_csrf,
     user_to_out,
     verify_mfa,
@@ -55,6 +58,7 @@ async def login_route(payload: LoginRequest, request: Request, response: Respons
     set_session_cookie(response, settings, tokens.raw_token)
     return LoginResponse(
         mfa_required=tokens.mfa_required,
+        mfa_setup_required=tokens.mfa_setup_required,
         csrf_token=tokens.csrf_token,
         user=None if tokens.mfa_required else user_to_out(user),
     )
@@ -81,7 +85,7 @@ async def me_route(db: DB, context: CurrentAuth):
 
 
 @router.post("/logout", status_code=204)
-async def logout_route(request: Request, response: Response, db: DB, context: CurrentAuth):
+async def logout_route(request: Request, response: Response, db: DB, context: PartialAuth):
     enforce_csrf(request, context)
     await logout(db, context)
     response.delete_cookie(SESSION_COOKIE, path="/")
@@ -89,7 +93,7 @@ async def logout_route(request: Request, response: Response, db: DB, context: Cu
 
 
 @router.post("/mfa/enroll", response_model=MFAEnrollResponse)
-async def enroll_mfa_route(request: Request, db: DB, context: CurrentAuth):
+async def enroll_mfa_route(request: Request, db: DB, context: PartialAuth):
     enforce_csrf(request, context)
     secret, url = await enroll_mfa(db, get_request_settings(request), context)
     return MFAEnrollResponse(secret=secret, otpauth_url=url)
@@ -97,11 +101,31 @@ async def enroll_mfa_route(request: Request, db: DB, context: CurrentAuth):
 
 @router.post("/mfa/confirm", response_model=MFAConfirmResponse)
 async def confirm_mfa_route(
-    payload: MFAVerifyRequest, request: Request, db: DB, context: CurrentAuth
+    payload: MFAVerifyRequest, request: Request, response: Response, db: DB, context: PartialAuth
 ):
     enforce_csrf(request, context)
-    codes = await confirm_mfa(db, get_request_settings(request), context, payload.code)
-    return MFAConfirmResponse(recovery_codes=codes)
+    settings = get_request_settings(request)
+    codes = await confirm_mfa(db, settings, context, payload.code)
+    tokens = await complete_session(db, settings, context)
+    set_session_cookie(response, settings, tokens.raw_token)
+    return MFAConfirmResponse(
+        recovery_codes=codes, user=context.user_out(), csrf_token=tokens.csrf_token
+    )
+
+
+@router.post("/mfa/reset", response_model=MFAEnrollResponse)
+async def reset_mfa_route(
+    payload: MFAResetRequest, request: Request, db: DB, context: CurrentAuth
+):
+    enforce_csrf(request, context)
+    secret, url = await reset_mfa(
+        db,
+        get_request_settings(request),
+        context,
+        password=payload.password,
+        reason=payload.reason,
+    )
+    return MFAEnrollResponse(secret=secret, otpauth_url=url)
 
 
 @router.post("/mfa/disable", status_code=204)

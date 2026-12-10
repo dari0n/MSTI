@@ -5,15 +5,18 @@ import { ArrowRight, KeyRound, LoaderCircle, LockKeyhole, ShieldCheck } from 'lu
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { MFAEnrollmentFlow } from '@/components/MFAEnrollmentFlow'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
+import type { MFAEnrollment } from '@/types'
 
 export default function Login() {
-  const { login, verifyMfa } = useAuth()
+  const { login, verifyMfa, enrollMfa, logout } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [mfa, setMfa] = useState(false)
+  const [enrollment, setEnrollment] = useState<MFAEnrollment | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -24,10 +27,14 @@ export default function Login() {
       if (mfa) await verifyMfa(code)
       else {
         const result = await login(email, password)
-        if (result.mfa_required) setMfa(true)
+        if (result.mfa_setup_required) setEnrollment(await enrollMfa())
+        else if (result.mfa_required) setMfa(true)
       }
     } catch (err) { setError(errorMessage(err)) } finally { setBusy(false) }
   }
+
+  const title = enrollment ? 'Подключите второй фактор' : mfa ? 'Подтвердите вход' : 'Вход в систему'
+  const subtitle = enrollment ? 'Для администратора требуется одноразовая привязка TOTP.' : mfa ? 'Введите код из authenticator или recovery code.' : 'Используйте учётную запись администратора.'
 
   return (
     <main className="grid min-h-dvh bg-background lg:grid-cols-[1.05fr_1fr]">
@@ -45,10 +52,10 @@ export default function Login() {
           <div className="mb-10 flex items-center gap-2 lg:hidden"><ShieldCheck className="h-7 w-7 text-primary" /><span className="font-bold">MailSec Intelligence</span></div>
           <div className="mb-8">
             <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card"><KeyRound className="h-5 w-5 text-primary" /></div>
-            <h2 className="text-2xl font-semibold tracking-[-.035em]">{mfa ? 'Подтвердите вход' : 'Вход в систему'}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">{mfa ? 'Введите код из authenticator или recovery code.' : 'Используйте учётную запись администратора.'}</p>
+            <h2 className="text-2xl font-semibold tracking-[-.035em]">{title}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">{subtitle}</p>
           </div>
-          <form onSubmit={submit} className="space-y-5">
+          {enrollment ? <MFAEnrollmentFlow initialEnrollment={enrollment} onCancel={() => { void logout().then(() => { setEnrollment(null); setPassword('') }) }} /> : <form onSubmit={submit} className="space-y-5">
             {!mfa ? <>
               <div><Label htmlFor="email" className="field-label">Email</Label><Input id="email" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@company.com" className="h-12 bg-card" /></div>
               <div><Label htmlFor="password" className="field-label">Пароль</Label><Input id="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Введите пароль" className="h-12 bg-card" /></div>
@@ -56,7 +63,7 @@ export default function Login() {
             {error && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-[#f3a49e]">{error}</div>}
             <Button type="submit" disabled={busy} className="h-12 w-full font-semibold">{busy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <>{mfa ? 'Подтвердить' : 'Продолжить'}<ArrowRight className="ml-2 h-4 w-4" /></>}</Button>
             {mfa && <button type="button" onClick={() => { setMfa(false); setCode(''); setError('') }} className="min-h-11 w-full text-sm text-muted-foreground hover:text-foreground">Вернуться к входу</button>}
-          </form>
+          </form>}
           <p className="mt-10 text-center text-xs text-muted-foreground">Доступ ограничен авторизованным пользователям.<br />Все действия записываются в журнал аудита.</p>
         </div>
       </section>
