@@ -31,12 +31,38 @@ DEFAULT_CONFIG = {
     "CISA_KEV": {},
     "NVD_CVE": {"results_per_page": 20},
     "OSV": {"cve_ids": ["CVE-2024-3094"]},
+    "CVE_ORG": {"cve_ids": ["CVE-2024-3094"]},
+    "GITHUB_ADVISORIES": {
+        "results_per_page": 20,
+        "max_pages": 3,
+        "lookback_days": 7,
+        "advisory_type": "reviewed",
+        "cve_id": "",
+    },
 }
-ENDPOINTS = {
-    "CISA_KEV": CONNECTORS["CISA_KEV"].endpoint,
-    "NVD_CVE": CONNECTORS["NVD_CVE"].endpoint,
-    "OSV": CONNECTORS["OSV"].endpoint,
+ENDPOINTS = {source_type: connector.endpoint for source_type, connector in CONNECTORS.items()}
+CONFIG_KEYS = {
+    "CISA_KEV": set(),
+    "NVD_CVE": {"api_key", "results_per_page"},
+    "OSV": {"cve_ids"},
+    "CVE_ORG": {"cve_ids"},
+    "GITHUB_ADVISORIES": {
+        "token",
+        "results_per_page",
+        "max_pages",
+        "lookback_days",
+        "advisory_type",
+        "cve_id",
+    },
 }
+SECRET_CONFIG_KEYS = {"api_key", "token", "password"}
+
+
+def validate_config_keys(source_type: str, config: dict) -> None:
+    if not set(config) <= CONFIG_KEYS[source_type]:
+        raise AppError(
+            422, "INVALID_SOURCE_CONFIG", "Invalid configuration", "Unsupported config key"
+        )
 
 
 def source_config(settings: Settings, source: Source, *, include_secret: bool = False) -> dict:
@@ -45,9 +71,7 @@ def source_config(settings: Settings, source: Source, *, include_secret: bool = 
     config = json.loads(SecretBox(settings.secret_key).decrypt(source.config_ciphertext))
     if include_secret:
         return config
-    return {
-        key: value for key, value in config.items() if key not in {"api_key", "token", "password"}
-    }
+    return {key: value for key, value in config.items() if key not in SECRET_CONFIG_KEYS}
 
 
 def source_to_out(settings: Settings, source: Source) -> SourceOut:
@@ -95,6 +119,7 @@ async def create_source(
         raise AppError(
             409, "SOURCE_EXISTS", "Source exists", "This connector is already configured"
         )
+    validate_config_keys(payload.type, payload.config)
     config = {**DEFAULT_CONFIG[payload.type], **payload.config}
     source = Source(
         name=payload.name,
@@ -128,14 +153,12 @@ async def update_source(
     for field, value in changes.items():
         setattr(source, field, value)
     if config_update is not None:
-        allowed = {"api_key", "results_per_page", "cve_ids"}
-        if not set(config_update) <= allowed:
-            raise AppError(
-                422, "INVALID_SOURCE_CONFIG", "Invalid configuration", "Unsupported config key"
-            )
+        validate_config_keys(source.type, config_update)
         config = source_config(settings, source, include_secret=True)
         config.update(config_update)
         source.config_ciphertext = SecretBox(settings.secret_key).encrypt(json.dumps(config))
+        if source.health:
+            source.health.checkpoint = {}
     source.version += 1
     await add_audit(
         db,
@@ -198,37 +221,61 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     item.content_text = record.summary[:100_000]
     await db.flush()
 
+    normalization_key = record.cve_id or record.external_id
     vulnerability = await db.scalar(
-        select(Vulnerability).where(Vulnerability.normalization_key == record.cve_id)
+        select(Vulnerability).where(Vulnerability.normalization_key == normalization_key)
     )
+    linked_vulnerability = await db.scalar(
+        select(Vulnerability)
+        .join(VulnerabilitySource, VulnerabilitySource.vulnerability_id == Vulnerability.id)
+        .where(VulnerabilitySource.source_item_id == item.id)
+    )
+    if vulnerability is None and linked_vulnerability is not None and record.cve_id:
+        if linked_vulnerability.cve is None:
+            vulnerability = linked_vulnerability
+            vulnerability.normalization_key = record.cve_id
+            vulnerability.record_type = "CVE"
+            vulnerability.cve = CVERecord(cve_id=record.cve_id)
     if vulnerability is None:
         vulnerability = Vulnerability(
-            record_type="CVE",
-            normalization_key=record.cve_id,
+            record_type="CVE" if record.cve_id else "ADVISORY",
+            normalization_key=normalization_key,
             title=record.title,
             canonical_summary=record.summary,
         )
-        vulnerability.cve = CVERecord(cve_id=record.cve_id)
+        if record.cve_id:
+            vulnerability.cve = CVERecord(cve_id=record.cve_id)
+        else:
+            vulnerability.cve = None
         db.add(vulnerability)
         await db.flush()
-    if source.type == "NVD_CVE" or not vulnerability.canonical_summary:
+    if source.type in {"NVD_CVE", "CVE_ORG"} or not vulnerability.canonical_summary:
         vulnerability.title = record.title
         vulnerability.canonical_summary = record.summary
     vulnerability.last_seen_at = utcnow()
     if changed:
         vulnerability.version += 1
     cve = vulnerability.cve
-    for field in ("published_at", "modified_at"):
-        value = getattr(record, field)
-        target = "last_modified_at" if field == "modified_at" else field
-        if value is not None:
-            setattr(cve, target, value)
-    for field in ("cvss_score", "cvss_version", "cvss_vector", "cvss_source", "cve_status"):
-        value = getattr(record, field)
-        if value is not None:
-            setattr(cve, field, value)
-    if record.cwe_ids:
-        cve.cwe_ids = sorted(set(cve.cwe_ids or []) | set(record.cwe_ids))
+    if cve is not None:
+        authoritative = source.type in {"NVD_CVE", "CVE_ORG"}
+        for field in ("published_at", "modified_at"):
+            value = getattr(record, field)
+            target = "last_modified_at" if field == "modified_at" else field
+            if value is not None and (authoritative or getattr(cve, target) is None):
+                setattr(cve, target, value)
+        for field in ("cvss_score", "cvss_version", "cvss_vector", "cvss_source"):
+            value = getattr(record, field)
+            same_github_source = (
+                source.type == "GITHUB_ADVISORIES" and cve.cvss_source == "GitHub Advisory Database"
+            )
+            if value is not None and (
+                authoritative or getattr(cve, field) is None or same_github_source
+            ):
+                setattr(cve, field, value)
+        if record.cve_status is not None and (authoritative or cve.cve_status is None):
+            cve.cve_status = record.cve_status
+        if record.cwe_ids:
+            cve.cwe_ids = sorted(set(cve.cwe_ids or []) | set(record.cwe_ids))
     link = await db.scalar(
         select(VulnerabilitySource).where(
             VulnerabilitySource.vulnerability_id == vulnerability.id,
@@ -256,6 +303,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
         vendor = str(product.get("vendor") or "")[:255]
         name = str(product.get("product") or "")[:255]
         cpe = str(product.get("cpe23") or "")[:1000]
+        patch_status = str(product.get("patch_status") or "UNKNOWN")[:30]
         existing = await db.scalar(
             select(AffectedProduct).where(
                 AffectedProduct.vulnerability_id == vulnerability.id,
@@ -273,10 +321,12 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                     vendor=vendor,
                     product=name,
                     cpe23=cpe,
+                    patch_status=patch_status,
                     applicability_conditions=product.get("conditions") or {},
                 )
             )
         else:
+            existing.patch_status = patch_status
             existing.applicability_conditions = product.get("conditions") or {}
     return created, changed and not created
 
@@ -305,9 +355,12 @@ async def sync_source(
             follow_redirects=False,
             headers={"User-Agent": "MailSec-Intelligence/2.0", "Accept": "application/json"},
         ) as client:
-            records, http_status, headers = await CONNECTORS[source.type].fetch(
+            fetch_result = await CONNECTORS[source.type].fetch(
                 client, config, source.health.checkpoint
             )
+        records = fetch_result.records
+        http_status = fetch_result.status
+        headers = fetch_result.headers
         for record in records:
             was_created, was_updated = await ingest_record(db, source, record)
             created += int(was_created)
@@ -320,9 +373,14 @@ async def sync_source(
         source.health.item_count = await db.scalar(
             select(func.count()).select_from(SourceItem).where(SourceItem.source_id == source.id)
         )
-        source.health.next_run_at = utcnow() + timedelta(seconds=source.poll_interval_seconds)
-        if headers.get("etag"):
+        if fetch_result.checkpoint is not None:
+            source.health.checkpoint = fetch_result.checkpoint
+        elif headers.get("etag"):
             source.health.checkpoint = {"etag": headers["etag"][:255]}
+        has_backlog = bool((fetch_result.checkpoint or {}).get("next_cursor"))
+        source.health.next_run_at = utcnow() + timedelta(
+            seconds=0 if has_backlog else source.poll_interval_seconds
+        )
         history.status = "SUCCEEDED"
     except Exception as exc:
         await db.rollback()
@@ -415,7 +473,7 @@ async def list_vulnerabilities(db: AsyncSession, limit: int, offset: int, query:
         )
     statement = (
         select(Vulnerability)
-        .join(Vulnerability.cve)
+        .outerjoin(Vulnerability.cve)
         .where(*filters)
         .order_by(Vulnerability.last_seen_at.desc())
         .offset(offset)
@@ -427,7 +485,7 @@ async def list_vulnerabilities(db: AsyncSession, limit: int, offset: int, query:
     for vulnerability in vulnerabilities:
         output.append(await vulnerability_to_out(db, vulnerability))
     total = await db.scalar(
-        select(func.count()).select_from(Vulnerability).join(Vulnerability.cve).where(*filters)
+        select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
     )
     return output, total
 
@@ -440,18 +498,32 @@ async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -
         .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
         .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
     )
+    published_at = cve.published_at if cve else None
+    modified_at = cve.last_modified_at if cve else None
+    if cve is None:
+        dates = await db.execute(
+            select(
+                func.min(SourceItem.source_published_at),
+                func.max(SourceItem.source_modified_at),
+            )
+            .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
+            .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
+        )
+        published_at, modified_at = dates.one()
     return {
         "id": vulnerability.id,
-        "cve_id": cve.cve_id,
+        "record_type": vulnerability.record_type,
+        "cve_id": cve.cve_id if cve else None,
+        "advisory_id": vulnerability.normalization_key if cve is None else None,
         "title": vulnerability.title,
         "canonical_summary": vulnerability.canonical_summary,
-        "cvss_score": float(cve.cvss_score) if cve.cvss_score is not None else None,
-        "cvss_version": cve.cvss_version,
-        "cvss_vector": cve.cvss_vector,
-        "cve_status": cve.cve_status,
-        "cwe_ids": cve.cwe_ids or [],
-        "published_at": cve.published_at,
-        "last_modified_at": cve.last_modified_at,
+        "cvss_score": float(cve.cvss_score) if cve and cve.cvss_score is not None else None,
+        "cvss_version": cve.cvss_version if cve else None,
+        "cvss_vector": cve.cvss_vector if cve else None,
+        "cve_status": cve.cve_status if cve else None,
+        "cwe_ids": (cve.cwe_ids or []) if cve else [],
+        "published_at": published_at,
+        "last_modified_at": modified_at,
         "first_seen_at": vulnerability.first_seen_at,
         "last_seen_at": vulnerability.last_seen_at,
         "sources": sorted(set(source_types)),

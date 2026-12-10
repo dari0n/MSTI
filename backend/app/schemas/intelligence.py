@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-SOURCE_TYPES = {"CISA_KEV", "NVD_CVE", "OSV"}
+SOURCE_TYPES = {"CISA_KEV", "NVD_CVE", "OSV", "CVE_ORG", "GITHUB_ADVISORIES"}
 
 
 class SourceBase(BaseModel):
@@ -21,7 +21,8 @@ class SourceCreate(SourceBase):
     def supported_type(cls, value: str) -> str:
         value = value.upper()
         if value not in SOURCE_TYPES:
-            raise ValueError("Supported source types: CISA_KEV, NVD_CVE, OSV")
+            supported = ", ".join(sorted(SOURCE_TYPES))
+            raise ValueError(f"Supported source types: {supported}")
         return value
 
 
@@ -67,7 +68,9 @@ class SyncResult(BaseModel):
 
 class VulnerabilityOut(BaseModel):
     id: UUID
+    record_type: str
     cve_id: str | None
+    advisory_id: str | None
     title: str
     canonical_summary: str
     cvss_score: float | None

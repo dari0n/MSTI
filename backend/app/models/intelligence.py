@@ -94,7 +94,7 @@ class Vulnerability(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         DateTime(timezone=True), default=utcnow, index=True
     )
     version: Mapped[int] = mapped_column(Integer, default=1)
-    cve: Mapped["CVERecord"] = relationship(
+    cve: Mapped["CVERecord | None"] = relationship(
         back_populates="vulnerability", cascade="all, delete-orphan", uselist=False, lazy="selectin"
     )
 

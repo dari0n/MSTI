@@ -1,0 +1,38 @@
+{
+  "ghsa_id": "GHSA-abcd-1234-efgh",
+  "cve_id": "CVE-2050-00000",
+  "html_url": "https://github.com/advisories/GHSA-abcd-1234-efgh",
+  "summary": "Heartbleed security advisory",
+  "description": "This bug allows an attacker to read portions of the affected server memory.",
+  "type": "reviewed",
+  "severity": "high",
+  "identifiers": [
+    {"type": "GHSA", "value": "GHSA-abcd-1234-efgh"},
+    {"type": "CVE", "value": "CVE-2050-00000"}
+  ],
+  "references": ["https://nvd.nist.gov/vuln/detail/CVE-2050-00000"],
+  "published_at": "2023-03-23T02:30:56Z",
+  "updated_at": "2023-03-24T02:30:56Z",
+  "withdrawn_at": null,
+  "vulnerabilities": [
+    {
+      "package": {"ecosystem": "npm", "name": "a-package"},
+      "first_patched_version": "1.0.3",
+      "vulnerable_version_range": "<=1.0.2",
+      "vulnerable_functions": ["a_function"]
+    }
+  ],
+  "cvss": {
+    "vector_string": "CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:C/C:H/I:H/A:H",
+    "score": 7.6
+  },
+  "cvss_severities": {
+    "cvss_v3": {
+      "vector_string": "CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:C/C:H/I:H/A:H",
+      "score": 7.6
+    },
+    "cvss_v4": {"vector_string": null, "score": 0.0}
+  },
+  "cwes": [{"cwe_id": "CWE-400", "name": "Uncontrolled Resource Consumption"}],
+  "credits": []
+}

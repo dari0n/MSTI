@@ -1708,10 +1708,12 @@ components:
           additionalProperties: {type: integer, minimum: 0}
     VulnerabilitySummary:
       type: object
-      required: [id, cve_id, title, canonical_summary, cvss_score, cvss_version, cvss_vector, cve_status, cwe_ids, published_at, last_modified_at, first_seen_at, last_seen_at, sources]
+      required: [id, record_type, cve_id, advisory_id, title, canonical_summary, cvss_score, cvss_version, cvss_vector, cve_status, cwe_ids, published_at, last_modified_at, first_seen_at, last_seen_at, sources]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
+        record_type: {type: string, enum: [CVE, ADVISORY]}
         cve_id: {type: [string, 'null'], pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'}
+        advisory_id: {type: [string, 'null'], description: GHSA identifier when no CVE is assigned}
         title: {type: string}
         canonical_summary: {type: string}
         cvss_score: {type: [number, 'null'], minimum: 0, maximum: 10}
@@ -1723,7 +1725,7 @@ components:
         last_modified_at: {type: [string, 'null'], format: date-time}
         first_seen_at: {type: string, format: date-time}
         last_seen_at: {type: string, format: date-time}
-        sources: {type: array, items: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}}
+        sources: {type: array, items: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}}
     VulnerabilityDetail:
       allOf:
         - {$ref: '#/components/schemas/VulnerabilitySummary'}
@@ -1995,13 +1997,13 @@ components:
       required: [name, type]
       properties:
         name: {type: string, minLength: 1, maxLength: 150}
-        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}
         enabled: {type: boolean, default: true}
         poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800, default: 3600}
         config:
           type: object
           additionalProperties: true
-          description: NVD accepts api_key/results_per_page; OSV accepts cve_ids. Secrets are encrypted at rest.
+          description: NVD accepts api_key/results_per_page; OSV and CVE_ORG accept cve_ids; GitHub accepts token/results_per_page/max_pages/lookback_days/advisory_type/cve_id. Secrets are encrypted at rest.
     SourceUpdate:
       type: object
       properties:
@@ -2011,14 +2013,14 @@ components:
         config:
           type: object
           additionalProperties: true
-          description: Partial connector configuration update; an omitted api_key preserves the stored secret
+          description: Partial connector configuration update; omitted api_key/token preserves the stored secret and any config change resets the checkpoint
     Source:
       type: object
       required: [id, name, type, base_url, enabled, poll_interval_seconds, config, resource_version, health, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
-        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV]}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}
         base_url: {type: string, format: uri}
         enabled: {type: boolean}
         poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}

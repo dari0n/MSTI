@@ -18,11 +18,13 @@
 
 Текущие отличия среза от полной проектной модели:
 
-- `Source.type` уникален: можно настроить по одному экземпляру `CISA_KEV`, `NVD_CVE` и `OSV`; endpoint фиксирован connector, а вся конфигурация хранится зашифрованной в текстовом `config_ciphertext`.
+- `Source.type` уникален: можно настроить по одному экземпляру `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG` и `GITHUB_ADVISORIES`; endpoint фиксирован connector, а вся конфигурация хранится зашифрованной в текстовом `config_ciphertext`.
 - В SQLite и PostgreSQL текущие JSON-поля используют SQLAlchemy `JSON`; переход на PostgreSQL `JSONB` и дополнительные индексы не выполнялся.
 - `source_items` имеет фактический unique `(source_id, external_id)`; дополнительного unique по `(source_id, canonical_url, content_hash)` нет.
 - `affected_products` имеет unique `(vulnerability_id, source_item_id, vendor, product, cpe23)`. Отсутствующий CPE нормализуется в пустую строку, чтобы unique работал одинаково в PostgreSQL и SQLite.
-- OSV ranges/versions и NVD match conditions сохраняются в `affected_products.applicability_conditions`; отдельные `affected_version_ranges` ещё не создаются.
+- OSV ranges/versions, CVE JSON 5 affected versions и GitHub vulnerable ranges/first patched version сохраняются в `affected_products.applicability_conditions`; отдельные `affected_version_ranges` ещё не создаются.
+- `vulnerabilities.record_type` использует `CVE` или `ADVISORY`. GHSA без CVE имеет `advisory_id = normalization_key` в API и не создаёт связанную строку `cve_records`.
+- `source_health.checkpoint` хранит GitHub `modified_since` и незавершённый `next_cursor`; новый checkpoint фиксируется только после успешного ingestion.
 - `cve_records` хранит одну текущую выбранную CVSS-оценку и `cvss_source`; полный исходный набор метрик остаётся в `source_items.raw_payload` и snapshots.
 - `source_health.status` использует фактические состояния `NEVER_RUN`, `RUNNING`, `HEALTHY`, `ERROR`. `RUNNING` старше 10 минут scheduler считает зависшим и разрешает повторный запуск.
 

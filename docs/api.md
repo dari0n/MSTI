@@ -15,7 +15,7 @@
 
 Документ остаётся каталогом целевого REST API. Реализованы Phase 1 endpoints и следующий Phase 2 slice: `GET/POST /sources`, `GET/PATCH/DELETE /sources/{source_id}`, `POST /sources/{source_id}/sync`, `GET /vulnerabilities` и `GET /vulnerabilities/{vulnerability_id}`. Прочие catalogue entries не следует считать доступными без проверки generated FastAPI OpenAPI.
 
-Для vulnerabilities сейчас поддерживаются только `q`, `limit` и `offset`; ответ содержит `items`, `total`, `limit`, `offset`. Для sources реализованы типы `CISA_KEV`, `NVD_CVE`, `OSV`. Source create по умолчанию включён; source delete физически удаляет пустой источник, а источник с items только отключает. Ручной sync возвращает HTTP 200 и `SyncResult`, а не 202 Operation. Отдельные source history/items/test/enable/disable endpoints ещё не реализованы: enable/disable выполняется через `PATCH`.
+Для vulnerabilities сейчас поддерживаются только `q`, `limit` и `offset`; ответ содержит `items`, `total`, `limit`, `offset`. Для sources реализованы типы `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG`, `GITHUB_ADVISORIES`. Source create по умолчанию включён; source delete физически удаляет пустой источник, а источник с items только отключает. Ручной sync возвращает HTTP 200 и `SyncResult`, а не 202 Operation. Отдельные source history/items/test/enable/disable endpoints ещё не реализованы: enable/disable выполняется через `PATCH`.
 
 ## 2. Аутентификация и безопасность
 
@@ -310,7 +310,17 @@ CSV export экранирует formula injection (`=`, `+`, `-`, `@` и их wh
 | DELETE | `/sources/{source_id}` | Удалить пустой источник или отключить источник с items; reason обязателен |
 | POST | `/sources/{source_id}/sync` | Синхронно выполнить fetch и вернуть HTTP 200 `SyncResult` |
 
-Поддерживаемые типы: `CISA_KEV`, `NVD_CVE`, `OSV`; unique constraint допускает один источник каждого типа. Enable/disable выполняется через `PATCH {"enabled": true|false}`. Отдельные enable/disable/test/history/items endpoints пока не реализованы, хотя health и fetch history сохраняются в БД. Конфигурация `NVD_CVE` принимает `api_key` и `results_per_page` (1–100), `OSV` — `cve_ids` (до 50). Секреты шифруются и исключаются из ответов.
+Поддерживаемые типы: `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG`, `GITHUB_ADVISORIES`; unique constraint допускает один источник каждого типа. Enable/disable выполняется через `PATCH {"enabled": true|false}`. Отдельные enable/disable/test/history/items endpoints пока не реализованы, хотя health и fetch history сохраняются в БД. Неподдерживаемые config keys отклоняются с `422 INVALID_SOURCE_CONFIG`; секреты шифруются и исключаются из ответов.
+
+Конфигурация connectors:
+
+- `NVD_CVE`: `api_key`, `results_per_page` (1–100).
+- `OSV` и `CVE_ORG`: `cve_ids` (1–50 валидных CVE ID).
+- `GITHUB_ADVISORIES`: optional `token`, `results_per_page` (1–100), `max_pages` (1–10), `lookback_days` (1–90), `advisory_type` (`reviewed`, `unreviewed`, `malware`) и optional `cve_id`. При targeted CVE lookup date filter не применяется.
+
+`CVE_ORG` использует публичный `https://cveawg.mitre.org/api/cve/{id}` без авторизации и обрабатывает CVE JSON 5 CNA/ADP. Массовый `GET /api/cve` не вызывается, поскольку требует роль Bulk Download. `GITHUB_ADVISORIES` использует `https://api.github.com/advisories`, `Accept: application/vnd.github+json`, API version `2026-03-10` и optional Bearer token. Rate limits определяются upstream и наличием token; клиент повторяет сетевые ошибки/429/5xx, соблюдая числовой `Retry-After`.
+
+Для обычного GitHub sync используется `modified>=YYYY-MM-DD`, сортировка `updated ASC` и cursor из официального `Link: rel="next"`. Внешний pagination URL отклоняется. После неполного набора сохраняются прежняя date window и `next_cursor`; после завершения — дата последнего update с календарным перекрытием для защиты от пропусков. Повторные записи дедуплицируются content hash, а checkpoint откатывается при ошибке ingestion.
 
 ### 7.11. Moderation, audit, settings, operations
 

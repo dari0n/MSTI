@@ -1,0 +1,63 @@
+{
+  "dataType": "CVE_RECORD",
+  "dataVersion": "5.2",
+  "cveMetadata": {
+    "cveId": "CVE-2024-3094",
+    "assignerShortName": "redhat",
+    "state": "PUBLISHED",
+    "datePublished": "2024-03-29T16:51:12.588Z",
+    "dateUpdated": "2026-11-23T13:58:28.793Z"
+  },
+  "containers": {
+    "cna": {
+      "title": "Xz: malicious code in distributed source",
+      "providerMetadata": {"shortName": "redhat"},
+      "descriptions": [
+        {
+          "lang": "en",
+          "value": "Malicious code was discovered in the upstream tarballs of xz, starting with version 5.6.0."
+        }
+      ],
+      "metrics": [
+        {
+          "cvssV3_1": {
+            "version": "3.1",
+            "baseScore": 10.0,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "problemTypes": [
+        {
+          "descriptions": [
+            {"cweId": "CWE-506", "description": "Embedded Malicious Code", "lang": "en"}
+          ]
+        }
+      ],
+      "affected": [
+        {
+          "packageName": "xz",
+          "collectionURL": "https://github.com/tukaani-project/xz",
+          "defaultStatus": "unaffected",
+          "versions": [
+            {"status": "affected", "version": "5.6.0"},
+            {"status": "affected", "version": "5.6.1"}
+          ]
+        },
+        {
+          "vendor": "Red Hat",
+          "product": "Red Hat Enterprise Linux 9",
+          "defaultStatus": "unaffected",
+          "cpes": ["cpe:/o:redhat:enterprise_linux:9"]
+        }
+      ]
+    },
+    "adp": [
+      {
+        "title": "CVE Program Container",
+        "providerMetadata": {"shortName": "CVE"},
+        "references": [{"url": "https://github.com/advisories/GHSA-rxwq-x6h5-x525"}]
+      }
+    ]
+  }
+}

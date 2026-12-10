@@ -132,11 +132,18 @@ export interface SourceHealth {
 export interface IntelligenceSource {
   id: string
   name: string
-  type: 'CISA_KEV' | 'NVD_CVE' | 'OSV'
+  type: 'CISA_KEV' | 'NVD_CVE' | 'OSV' | 'CVE_ORG' | 'GITHUB_ADVISORIES'
   base_url: string
   enabled: boolean
   poll_interval_seconds: number
-  config: { results_per_page?: number; cve_ids?: string[] }
+  config: {
+    results_per_page?: number
+    cve_ids?: string[]
+    max_pages?: number
+    lookback_days?: number
+    advisory_type?: string
+    cve_id?: string
+  }
   resource_version: number
   health: SourceHealth
   created_at: string
@@ -154,7 +161,9 @@ export interface SyncResult {
 
 export interface Vulnerability {
   id: string
+  record_type: 'CVE' | 'ADVISORY'
   cve_id: string | null
+  advisory_id: string | null
   title: string
   canonical_summary: string
   cvss_score: number | null
