@@ -39,6 +39,12 @@ DEFAULT_CONFIG = {
         "advisory_type": "reviewed",
         "cve_id": "",
     },
+    "RSS_ATOM": {
+        "feed_url": "https://security.access.redhat.com/data/meta/v1/rhsa.rss",
+        "allowed_hosts": ["security.access.redhat.com"],
+        "max_entries": 50,
+    },
+    "RED_HAT_CVE": {"cve_ids": ["CVE-2024-3094"]},
 }
 ENDPOINTS = {source_type: connector.endpoint for source_type, connector in CONNECTORS.items()}
 CONFIG_KEYS = {
@@ -54,6 +60,8 @@ CONFIG_KEYS = {
         "advisory_type",
         "cve_id",
     },
+    "RSS_ATOM": {"feed_url", "allowed_hosts", "max_entries"},
+    "RED_HAT_CVE": {"cve_ids"},
 }
 SECRET_CONFIG_KEYS = {"api_key", "token", "password"}
 
@@ -111,6 +119,22 @@ async def list_sources(db: AsyncSession, settings: Settings) -> list[SourceOut]:
     return [source_to_out(settings, source) for source in result.scalars().unique()]
 
 
+def validate_connector_config(source_type: str, config: dict) -> None:
+    validator = getattr(CONNECTORS[source_type], "validate_config", None)
+    if validator is None:
+        return
+    try:
+        validator(config)
+    except ConnectorError as exc:
+        raise AppError(422, "INVALID_SOURCE_CONFIG", "Invalid configuration", str(exc)) from exc
+
+
+def source_base_url(source_type: str, config: dict) -> str:
+    if source_type == "RSS_ATOM":
+        return str(config["feed_url"])
+    return ENDPOINTS[source_type]
+
+
 async def create_source(
     db: AsyncSession, settings: Settings, payload: SourceCreate, actor_id: UUID
 ) -> Source:
@@ -121,10 +145,11 @@ async def create_source(
         )
     validate_config_keys(payload.type, payload.config)
     config = {**DEFAULT_CONFIG[payload.type], **payload.config}
+    validate_connector_config(payload.type, config)
     source = Source(
         name=payload.name,
         type=payload.type,
-        base_url=ENDPOINTS[payload.type],
+        base_url=source_base_url(payload.type, config),
         enabled=payload.enabled,
         poll_interval_seconds=payload.poll_interval_seconds,
         config_ciphertext=SecretBox(settings.secret_key).encrypt(json.dumps(config)),
@@ -156,7 +181,9 @@ async def update_source(
         validate_config_keys(source.type, config_update)
         config = source_config(settings, source, include_secret=True)
         config.update(config_update)
+        validate_connector_config(source.type, config)
         source.config_ciphertext = SecretBox(settings.secret_key).encrypt(json.dumps(config))
+        source.base_url = source_base_url(source.type, config)
         if source.health:
             source.health.checkpoint = {}
     source.version += 1
@@ -265,12 +292,8 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                 setattr(cve, target, value)
         for field in ("cvss_score", "cvss_version", "cvss_vector", "cvss_source"):
             value = getattr(record, field)
-            same_github_source = (
-                source.type == "GITHUB_ADVISORIES" and cve.cvss_source == "GitHub Advisory Database"
-            )
-            if value is not None and (
-                authoritative or getattr(cve, field) is None or same_github_source
-            ):
+            same_source = record.cvss_source is not None and cve.cvss_source == record.cvss_source
+            if value is not None and (authoritative or getattr(cve, field) is None or same_source):
                 setattr(cve, field, value)
         if record.cve_status is not None and (authoritative or cve.cve_status is None):
             cve.cve_status = record.cve_status

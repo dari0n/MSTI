@@ -3,7 +3,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-SOURCE_TYPES = {"CISA_KEV", "NVD_CVE", "OSV", "CVE_ORG", "GITHUB_ADVISORIES"}
+SOURCE_TYPES = {
+    "CISA_KEV",
+    "NVD_CVE",
+    "OSV",
+    "CVE_ORG",
+    "GITHUB_ADVISORIES",
+    "RSS_ATOM",
+    "RED_HAT_CVE",
+}
 
 
 class SourceBase(BaseModel):

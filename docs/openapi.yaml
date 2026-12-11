@@ -130,6 +130,24 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MFAEnrollment'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/mfa/disable:
+    post:
+      tags: [Auth]
+      operationId: disableMfa
+      description: Verifies password and current TOTP before disabling MFA.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password: {type: string, format: password, minLength: 1}
+                code: {type: string, minLength: 6, maxLength: 32}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /auth/logout:
     post:
       tags: [Auth]
@@ -1725,7 +1743,7 @@ components:
         last_modified_at: {type: [string, 'null'], format: date-time}
         first_seen_at: {type: string, format: date-time}
         last_seen_at: {type: string, format: date-time}
-        sources: {type: array, items: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}}
+        sources: {type: array, items: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES, RSS_ATOM, RED_HAT_CVE]}}
     VulnerabilityDetail:
       allOf:
         - {$ref: '#/components/schemas/VulnerabilitySummary'}
@@ -1997,13 +2015,13 @@ components:
       required: [name, type]
       properties:
         name: {type: string, minLength: 1, maxLength: 150}
-        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES, RSS_ATOM, RED_HAT_CVE]}
         enabled: {type: boolean, default: true}
         poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800, default: 3600}
         config:
           type: object
           additionalProperties: true
-          description: NVD accepts api_key/results_per_page; OSV and CVE_ORG accept cve_ids; GitHub accepts token/results_per_page/max_pages/lookback_days/advisory_type/cve_id. Secrets are encrypted at rest.
+          description: NVD accepts api_key/results_per_page; OSV, CVE_ORG and RED_HAT_CVE accept cve_ids; GitHub accepts token/results_per_page/max_pages/lookback_days/advisory_type/cve_id; RSS_ATOM accepts feed_url/allowed_hosts/max_entries (HTTPS port 443 and exact host allowlist required). Secrets are encrypted at rest.
     SourceUpdate:
       type: object
       properties:
@@ -2020,7 +2038,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
-        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES]}
+        type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES, RSS_ATOM, RED_HAT_CVE]}
         base_url: {type: string, format: uri}
         enabled: {type: boolean}
         poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}

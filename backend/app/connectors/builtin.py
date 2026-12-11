@@ -1,13 +1,20 @@
 import asyncio
+import hashlib
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
+import feedparser
 import httpx
 
 CVE_ID_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+CVE_ID_SEARCH_PATTERN = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
+DEFAULT_RSS_URL = "https://security.access.redhat.com/data/meta/v1/rhsa.rss"
 
 
 @dataclass
@@ -100,6 +107,45 @@ async def fetch_json(
                 raise ConnectorError("Upstream response exceeds 20 MB", response.status_code)
             return response.json(), response.status_code, dict(response.headers)
         except (httpx.HTTPError, ValueError) as exc:
+            last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if attempt == 2:
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
+                raise ConnectorError(last_error, status) from exc
+            await asyncio.sleep(0.5 * (2**attempt))
+    raise ConnectorError(last_error)
+
+
+async def fetch_text(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: dict | None = None,
+    max_bytes: int = 5_000_000,
+) -> tuple[str, int, dict]:
+    last_error = "Request failed"
+    for attempt in range(3):
+        try:
+            response = await client.get(url, headers=headers)
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = f"Upstream HTTP {response.status_code}"
+                if attempt < 2:
+                    try:
+                        retry_after = min(float(response.headers.get("retry-after", 0)), 30.0)
+                    except ValueError:
+                        retry_after = 0
+                    await asyncio.sleep(max(retry_after, 0.5 * (2**attempt)))
+                    continue
+            if response.status_code == 304:
+                return "", 304, dict(response.headers)
+            response.raise_for_status()
+            if len(response.content) > max_bytes:
+                raise ConnectorError(
+                    f"Upstream response exceeds {max_bytes // 1_000_000} MB", response.status_code
+                )
+            return response.text, response.status_code, dict(response.headers)
+        except httpx.HTTPError as exc:
             last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
             if attempt == 2:
                 status = (
@@ -563,10 +609,325 @@ class GitHubAdvisoriesConnector:
         )
 
 
+class VendorCVEConnector:
+    """Reusable explicit-CVE fetch pipeline for official vendor JSON APIs."""
+
+    endpoint = ""
+    vendor_name = ""
+
+    @staticmethod
+    def validate_config(config: dict) -> None:
+        config_cve_ids(config)
+
+    async def fetch(self, client, config, checkpoint):
+        records = []
+        status = 200
+        headers = {}
+        for cve_id in config_cve_ids(config):
+            payload, status, headers = await fetch_json(client, f"{self.endpoint}/{cve_id}.json")
+            records.append(self.normalize(payload, expected_cve_id=cve_id))
+        return FetchResult(records, status, headers)
+
+    def normalize(self, value, expected_cve_id: str | None = None):
+        raise NotImplementedError
+
+
+class RedHatConnector(VendorCVEConnector):
+    endpoint = "https://access.redhat.com/hydra/rest/securitydata/cve"
+    vendor_name = "Red Hat"
+
+    def normalize(self, value, expected_cve_id: str | None = None):
+        if not isinstance(value, dict):
+            raise ConnectorError("Red Hat response is not an object")
+        cve_id = str(value.get("name") or "").upper()
+        if not CVE_ID_PATTERN.fullmatch(cve_id):
+            raise ConnectorError("Red Hat record has no valid CVE identifier")
+        if expected_cve_id and cve_id != expected_cve_id:
+            raise ConnectorError("Red Hat record identifier does not match the request")
+        bugzilla = value.get("bugzilla") or {}
+        details = value.get("details") or []
+        if isinstance(details, str):
+            details = [details]
+        summary_parts = [str(item) for item in details if str(item).strip()]
+        if not summary_parts and bugzilla.get("description"):
+            summary_parts.append(str(bugzilla["description"]))
+        if value.get("statement"):
+            summary_parts.append(f"Red Hat statement: {value['statement']}")
+        cvss = value.get("cvss3") or {}
+        try:
+            cvss_score = float(cvss["cvss3_base_score"])
+        except (KeyError, TypeError, ValueError):
+            cvss_score = None
+        vector = cvss.get("cvss3_scoring_vector")
+        version = (
+            vector.split("/", 1)[0].split(":", 1)[1]
+            if isinstance(vector, str) and vector.startswith("CVSS:")
+            else None
+        )
+        products = []
+        for release in value.get("affected_release") or []:
+            conditions = {
+                key: release[key]
+                for key in ("advisory", "package", "release_date")
+                if release.get(key) is not None
+            }
+            conditions["fix_state"] = "Fixed"
+            cpe = str(release.get("cpe") or "")
+            cpe23 = cpe if cpe.startswith("cpe:2.3:") else ""
+            if cpe and not cpe23:
+                conditions["cpe"] = cpe
+            products.append(
+                {
+                    "vendor": self.vendor_name,
+                    "product": release.get("product_name") or "",
+                    "cpe23": cpe23,
+                    "patch_status": "PATCH_AVAILABLE",
+                    "conditions": conditions,
+                }
+            )
+        for state in value.get("package_state") or []:
+            conditions = {
+                key: state[key]
+                for key in ("package_name", "fix_state")
+                if state.get(key) is not None
+            }
+            cpe = str(state.get("cpe") or "")
+            cpe23 = cpe if cpe.startswith("cpe:2.3:") else ""
+            if cpe and not cpe23:
+                conditions["cpe"] = cpe
+            products.append(
+                {
+                    "vendor": self.vendor_name,
+                    "product": state.get("product_name") or "",
+                    "cpe23": cpe23,
+                    "conditions": conditions,
+                }
+            )
+        title = bugzilla.get("description") or "Red Hat CVE record"
+        return NormalizedRecord(
+            external_id=cve_id,
+            cve_id=cve_id,
+            title=f"{cve_id}: {title}"[:500],
+            summary="\n\n".join(summary_parts),
+            url=f"https://access.redhat.com/security/cve/{cve_id}",
+            published_at=parse_datetime(value.get("public_date")),
+            modified_at=parse_datetime(value.get("last_modified")),
+            raw=value,
+            cvss_score=cvss_score,
+            cvss_version=version,
+            cvss_vector=vector,
+            cvss_source=self.vendor_name if cvss_score is not None or vector else None,
+            cve_status="PUBLISHED",
+            cwe_ids=sorted(
+                {
+                    value.upper()
+                    for value in re.findall(r"CWE-\d+", str(value.get("cwe") or ""), re.IGNORECASE)
+                }
+            ),
+            products=products,
+        )
+
+
+class _PlainTextParser(HTMLParser):
+    block_tags = {"br", "div", "li", "p", "tr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def plain_text(value: Any) -> str:
+    parser = _PlainTextParser()
+    parser.feed(str(value or ""))
+    parser.close()
+    lines = [re.sub(r"\s+", " ", line).strip() for line in "".join(parser.parts).splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def normalize_host(value: str) -> str:
+    host = value.strip().lower().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ConnectorError("allowed_hosts contains an invalid host") from exc
+    labels = host.split(".")
+    if len(host) > 253 or any(
+        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+    ):
+        raise ConnectorError("allowed_hosts contains an invalid host")
+    return host
+
+
+def feed_settings(config: dict) -> tuple[str, str, int]:
+    url = str(config.get("feed_url") or DEFAULT_RSS_URL).strip()
+    parsed = urlparse(url)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConnectorError("feed_url has an invalid port") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or port not in {None, 443}
+    ):
+        raise ConnectorError("feed_url must be an HTTPS URL on port 443 without credentials")
+    host = normalize_host(parsed.hostname)
+    allowed = config.get("allowed_hosts", ["security.access.redhat.com"])
+    if not isinstance(allowed, list) or not 1 <= len(allowed) <= 20:
+        raise ConnectorError("allowed_hosts must contain between 1 and 20 hosts")
+    allowed_hosts = {normalize_host(str(value)) for value in allowed}
+    if host not in allowed_hosts:
+        raise ConnectorError("feed_url host is not present in allowed_hosts")
+    try:
+        if not ipaddress.ip_address(host).is_global:
+            raise ConnectorError("feed_url must resolve only to public IP addresses")
+    except ValueError:
+        pass
+    return url, host, config_int(config, "max_entries", 50, 1, 200)
+
+
+async def ensure_public_dns(host: str) -> None:
+    try:
+        ipaddress.ip_address(host)
+        return
+    except ValueError:
+        pass
+    try:
+        addresses = await asyncio.to_thread(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ConnectorError(f"Cannot resolve RSS/Atom host: {host}") from exc
+    resolved = {item[4][0] for item in addresses}
+    if not resolved or any(not ipaddress.ip_address(value).is_global for value in resolved):
+        raise ConnectorError("RSS/Atom host resolves to a non-public IP address")
+
+
+def feed_datetime(entry: dict, key: str) -> datetime | None:
+    parsed = dict.get(entry, f"{key}_parsed")
+    if parsed:
+        return datetime(*parsed[:6], tzinfo=timezone.utc)
+    return parse_datetime(dict.get(entry, key))
+
+
+def feed_entry_id(entry: dict, title: str, link: str) -> str:
+    explicit = str(entry.get("id") or entry.get("guid") or "").strip()
+    if explicit:
+        return explicit[:255]
+    advisory = re.search(r"\b[A-Z]{2,12}-\d{4}:\d{4,}\b", f"{title} {link}")
+    if advisory:
+        return advisory.group(0)
+    if link and len(link) <= 255:
+        return link
+    identity = explicit or link or title
+    return f"feed:{hashlib.sha256(identity.encode()).hexdigest()}"
+
+
+class RSSAtomConnector:
+    endpoint = DEFAULT_RSS_URL
+
+    @staticmethod
+    def validate_config(config: dict) -> None:
+        feed_settings(config)
+
+    async def fetch(self, client, config, checkpoint):
+        url, host, max_entries = feed_settings(config)
+        await ensure_public_dns(host)
+        checkpoint = checkpoint or {}
+        headers = {
+            "Accept": (
+                "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8"
+            )
+        }
+        if checkpoint.get("etag"):
+            headers["If-None-Match"] = checkpoint["etag"]
+        if checkpoint.get("last_modified"):
+            headers["If-Modified-Since"] = checkpoint["last_modified"]
+        content, status, response_headers = await fetch_text(client, url, headers=headers)
+        if status == 304:
+            return FetchResult([], status, response_headers, checkpoint)
+        records = self.parse(content, url, max_entries)
+        new_checkpoint = {
+            key: response_headers[key][:1000]
+            for key in ("etag", "last-modified")
+            if response_headers.get(key)
+        }
+        if "last-modified" in new_checkpoint:
+            new_checkpoint["last_modified"] = new_checkpoint.pop("last-modified")
+        return FetchResult(records, status, response_headers, new_checkpoint)
+
+    def parse(self, content: str, feed_url: str = DEFAULT_RSS_URL, max_entries: int = 50):
+        parsed = feedparser.parse(content)
+        if parsed.bozo:
+            raise ConnectorError(f"Malformed RSS/Atom feed: {str(parsed.bozo_exception)[:200]}")
+        if not parsed.version:
+            raise ConnectorError("Response is not a recognized RSS/Atom feed")
+        records = []
+        for entry in parsed.entries[:max_entries]:
+            title = plain_text(entry.get("title")) or "Untitled advisory"
+            link = str(entry.get("link") or "").strip()
+            content = entry.get("content") or []
+            content_value = (
+                content[0].get("value", "")
+                if isinstance(content, list) and content and isinstance(content[0], dict)
+                else ""
+            )
+            summary = plain_text(entry.get("summary") or content_value)
+            entry_id = feed_entry_id(entry, title, link)
+            published_at = feed_datetime(entry, "published")
+            modified_at = feed_datetime(entry, "updated")
+            text = " ".join((title, summary, link))
+            cve_ids = sorted({value.upper() for value in CVE_ID_SEARCH_PATTERN.findall(text)})
+            raw = {
+                "feed_url": feed_url,
+                "entry_id": entry_id,
+                "title": title,
+                "link": link,
+                "summary": summary,
+                "published": dict.get(entry, "published"),
+                "updated": dict.get(entry, "updated"),
+                "cve_ids": cve_ids,
+            }
+            for cve_id in cve_ids or [None]:
+                external_id = f"{entry_id}#{cve_id}" if cve_id else entry_id
+                if len(external_id) > 255:
+                    external_id = f"feed:{hashlib.sha256(external_id.encode()).hexdigest()}"
+                records.append(
+                    NormalizedRecord(
+                        external_id=external_id,
+                        cve_id=cve_id,
+                        title=title[:500],
+                        summary=summary,
+                        url=link or None,
+                        published_at=published_at,
+                        modified_at=modified_at,
+                        raw={**raw, "cve_id": cve_id},
+                    )
+                )
+        return records
+
+
 CONNECTORS = {
     "CISA_KEV": CISAConnector(),
     "NVD_CVE": NVDConnector(),
     "OSV": OSVConnector(),
     "CVE_ORG": CVEOrgConnector(),
     "GITHUB_ADVISORIES": GitHubAdvisoriesConnector(),
+    "RSS_ATOM": RSSAtomConnector(),
+    "RED_HAT_CVE": RedHatConnector(),
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Atom security feed</title>
+  <id>https://vendor.example/security/atom</id>
+  <updated>2050-01-04T03:04:05Z</updated>
+  <entry>
+    <title>Atom advisory for CVE-2050-00004</title>
+    <id>tag:vendor.example,2050:advisory-4</id>
+    <link href="https://vendor.example/advisories/4"/>
+    <updated>2050-01-04T03:04:05Z</updated>
+    <content type="html">&lt;p&gt;Atom content with &lt;strong&gt;plain text conversion&lt;/strong&gt;.&lt;/p&gt;</content>
+  </entry>
+</feed>

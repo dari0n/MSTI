@@ -132,7 +132,7 @@ export interface SourceHealth {
 export interface IntelligenceSource {
   id: string
   name: string
-  type: 'CISA_KEV' | 'NVD_CVE' | 'OSV' | 'CVE_ORG' | 'GITHUB_ADVISORIES'
+  type: 'CISA_KEV' | 'NVD_CVE' | 'OSV' | 'CVE_ORG' | 'GITHUB_ADVISORIES' | 'RSS_ATOM' | 'RED_HAT_CVE'
   base_url: string
   enabled: boolean
   poll_interval_seconds: number
@@ -143,6 +143,9 @@ export interface IntelligenceSource {
     lookback_days?: number
     advisory_type?: string
     cve_id?: string
+    feed_url?: string
+    allowed_hosts?: string[]
+    max_entries?: number
   }
   resource_version: number
   health: SourceHealth

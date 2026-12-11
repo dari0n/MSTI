@@ -1,6 +1,6 @@
 # MailSec Intelligence
 
-Платформа управления security intelligence и Telegram-публикациями. Сейчас реализованы **Phase 1 — Core Infrastructure** и два проверяемых vertical slice **Phase 2 — Intelligence Sources**: реальные CISA KEV, NVD, OSV, CVE.org и GitHub Security Advisories, нормализация CVE/GHSA и Web UI ленты. Остальные connectors и аналитические этапы Phase 2 ещё не реализованы и не имитируются.
+Платформа управления security intelligence и Telegram-публикациями. Сейчас реализованы **Phase 1 — Core Infrastructure** и три проверяемых vertical slice **Phase 2 — Intelligence Sources**: реальные CISA KEV, NVD, OSV, CVE.org, GitHub Security Advisories, generic RSS/Atom и Red Hat Security Data API, нормализация CVE/advisories и Web UI ленты. Остальные аналитические этапы Phase 2 ещё не реализованы и не имитируются.
 
 ## Возможности Phase 1
 
@@ -19,18 +19,20 @@
 
 ## Реализованный срез Phase 2
 
-- Source registry для `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG` и `GITHUB_ADVISORIES`: создание, редактирование, включение/выключение, ручной и автоматический сбор.
-- Официальные фиксированные endpoints, timeout 30 секунд, retry для сетевых ошибок/429/5xx с учётом числового `Retry-After`, запрет redirects и лимит ответа 20 MB.
+- Source registry для `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG`, `GITHUB_ADVISORIES`, `RSS_ATOM` и `RED_HAT_CVE`: создание, редактирование, включение/выключение, ручной и автоматический сбор.
+- Официальные фиксированные API endpoints, timeout 30 секунд, retry для сетевых ошибок/429/5xx с учётом числового `Retry-After`, запрет redirects и лимит ответа 20 MB. Для generic RSS/Atom настраивается HTTPS URL с allowlist и лимитом 5 MB.
 - Зашифрованная конфигурация источника; API не возвращает `api_key`, `token` или `password`.
 - CISA KEV JSON загружается целиком. NVD CVE API 2.0 возвращает 1–100 записей, изменённых за последние 7 дней. OSV получает до 50 явно заданных CVE за синхронизацию.
 - CVE.org public CVE Services API получает до 50 явно заданных CVE JSON 5 записей и нормализует CNA/ADP descriptions, metrics, CWE и affected versions. Публичный mass listing не заявляется: он требует Bulk Download credentials.
 - GitHub Global Security Advisories REST API поддерживает reviewed/unreviewed/malware, optional CVE filter и token, курсорную пагинацию 1–10 страниц за запуск и checkpoint с перекрытием даты обновления. Незавершённый cursor продолжается следующим запуском.
+- Generic RSS/Atom использует maintained `feedparser`, принимает 1–200 entries, превращает HTML в plain text и разделяет multi-CVE entry на отдельные наблюдения. Entry без CVE становится `ADVISORY`. Разрешены только HTTPS port 443, exact host allowlist и публичные IP/DNS resolutions; ETag/Last-Modified и 304 поддерживаются.
+- Reusable vendor CVE framework используется реальным Red Hat Security Data API для 1–50 явных CVE. Сохраняются CVSS v3, CWE, `affected_release`, `package_state`, patch/fix state и CPE; CPE 2.2 не подменяется CPE 2.3.
 - Source items с content hash, fetch history, health/checkpoints и snapshots изменений. Новый connector checkpoint сохраняется только после успешного ingestion всего набора.
-- Канонические CVE объединяются по идентификатору между источниками; GHSA без CVE сохраняется как `ADVISORY`. CVSS/CWE/CPE, affected packages, version conditions и patch status сохраняются без искусственного заполнения отсутствующих оценок.
+- Канонические CVE объединяются по идентификатору между источниками; GHSA и feed entry без CVE сохраняются как `ADVISORY`. CVSS/CWE/CPE, affected packages, version conditions и patch status сохраняются без искусственного заполнения отсутствующих оценок. Red Hat/RSS не перезаписывают CVSS другого authoritative источника.
 - Celery Beat проверяет расписание каждые 30 секунд; зависший `RUNNING` становится доступным для повторного запуска через 10 минут.
-- Web UI **Источники** и **Уязвимости**: health, ошибки, item counts, поиск, offset pagination, карточки CVE/GHSA и ссылки на официальные записи.
+- Web UI **Источники** и **Уязвимости**: health, ошибки, item counts, настройки feed/CVE IDs, поиск, offset pagination, карточки CVE/advisories и ссылки на официальные записи.
 
-Generic RSS/Atom, vendor connector framework, структурированные version ranges, vendor/threat/protocol intelligence и полный источниковый history/items API относятся к следующим срезам Phase 2. Условия версий пока сохраняются в `affected_products.applicability_conditions`, без отдельной таблицы version ranges и asset matching. Массовая автоматическая синхронизация всего CVE List через CVE.org также относится к отдельному credential-backed срезу.
+Структурированные version ranges, остальные vendor/threat/protocol intelligence и полный источниковый history/items API относятся к следующим срезам Phase 2. Условия версий пока сохраняются в `affected_products.applicability_conditions`, без отдельной таблицы version ranges и asset matching. Массовая автоматическая синхронизация всего CVE List через CVE.org также относится к отдельному credential-backed срезу.
 
 ## Быстрый запуск в Docker
 
@@ -151,13 +153,13 @@ pytest
 MAILSEC_TEST_DATABASE_URL='postgresql+asyncpg://mailsec:mailsec@localhost:5432/mailsec' pytest
 ```
 
-Live smoke-тесты CVE.org и GitHub не входят в основной набор и выполняются отдельно:
+Live smoke-тесты CVE.org, GitHub, Red Hat API и RSS/Atom не входят в основной набор и выполняются отдельно:
 
 ```bash
-MAILSEC_LIVE_SOURCE_TESTS=1 pytest tests/test_intelligence_sources.py -m live
+MAILSEC_LIVE_SOURCE_TESTS=1 pytest tests/test_intelligence_sources.py tests/test_intelligence_feeds.py -m live
 ```
 
-Они делают ограниченные публичные запросы для `CVE-2024-3094`, не требуют токенов и не изменяют базу данных. Сетевой сбой такого запуска не скрывается и не считается успешной live-проверкой.
+Они делают ограниченные публичные запросы для `CVE-2024-3094` и Red Hat RHSA RSS, не требуют токенов и не изменяют базу данных. Сетевой сбой такого запуска не скрывается и не считается успешной live-проверкой.
 
 Frontend:
 

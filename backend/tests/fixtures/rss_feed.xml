@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Example security advisories</title>
+    <link>https://vendor.example/security</link>
+    <description>Fixture security feed</description>
+    <item>
+      <guid isPermaLink="false">RHSA-2050:0001</guid>
+      <title>Important: CVE-2050-00001 and cve-2050-00002 security update</title>
+      <link>https://vendor.example/errata/RHSA-2050:0001</link>
+      <description>&lt;p&gt;First paragraph.&lt;br&gt;Second line for CVE-2050-00001 and CVE-2050-00002.&lt;/p&gt;</description>
+      <pubDate>Wed, 02 Jan 2050 03:04:05 GMT</pubDate>
+    </item>
+    <item>
+      <guid isPermaLink="false">RHSA-2050:0002</guid>
+      <title>RHSA-2050:0002 security update</title>
+      <link>https://vendor.example/errata/RHSA-2050:0002</link>
+      <description>&lt;p&gt;Advisory without a CVE identifier.&lt;/p&gt;</description>
+      <pubDate>Thu, 03 Jan 2050 03:04:05 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

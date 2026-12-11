@@ -18,7 +18,8 @@
 - **MFA hardening:** QR-enrollment при первом входе, recovery codes, сброс MFA из настроек и аварийный CLI `reset-mfa` реализованы отдельным изменением.
 - **Phase 2, первый vertical slice:** реализованы CISA KEV, NVD CVE API 2.0 и OSV; source registry/health/scheduling, дедупликация, snapshots, canonical CVE, affected products, Web UI источников и ленты. Fixture/integration tests и live smoke проверены.
 - **Phase 2, второй vertical slice:** добавлены CVE.org public single-record API и GitHub Global Security Advisories REST API. Реализованы CVE JSON 5 CNA/ADP normalization, GHSA без CVE, affected packages/patch data, GitHub cursor pagination и transactional checkpoints, fixture и opt-in live tests.
-- **Phase 2 ещё не завершена:** RSS/Atom, vendor framework, полноценные version ranges, vendor/threat/protocol intelligence и весь заявленный тестовый контур остаются в работе. CVE.org mass listing требует отдельных Bulk Download credentials и не выдаётся за публичную интеграцию.
+- **Phase 2, третий vertical slice:** добавлены generic RSS/Atom и reusable vendor CVE framework с реальным Red Hat Security Data API. RSS/Atom поддерживает HTTPS host allowlist, DNS/IP SSRF policy, conditional requests и multi-CVE entries; Red Hat сохраняет CVSS v3, CWE, affected releases/package states и CPE без подмены CPE 2.2 на 2.3.
+- **Phase 2 ещё не завершена:** полноценные structured version ranges, vendor/threat/protocol intelligence, полный source history/items API и весь заявленный тестовый контур остаются в работе. CVE.org mass listing требует отдельных Bulk Download credentials и не выдаётся за публичную интеграцию.
 
 Зафиксированный срез не означает выполнение общего Phase 2 exit gate по всем connectors. Следующие коммиты должны закрывать оставшиеся источники и негативные сценарии отдельно.
 
