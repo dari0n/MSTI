@@ -44,7 +44,7 @@
 - Frontend ESLint, TypeScript и production build после добавления формы регистрации: успешно.
 - `docs/openapi.yaml`: 110 уникальных operationId, дублей и неразрешённых локальных refs нет.
 - DEV Docker backend/frontend пересобраны, backend healthy. Browser E2E self-registration пройден: валидация паролей, регистрация, QR/TOTP enrollment, recovery codes и повторный TOTP login. Подтверждены `READ_ONLY`, пять разрешённых разделов и отсутствие Settings/Audit; временный пользователь удалён.
-- Production `https://msti.sectool.ru` обновлён и проверен: все контейнеры запущены, backend/frontend healthy, readiness и регистрация доступны, Alembic `e8a2c4f61b37`, Telegram webhook без ошибок и pending updates. Существующий чат остаётся разрешённым, настройки сохранены.
+- Production `https://msti.sectool.ru` обновлён до `c77f164` и проверен: все контейнеры запущены, backend/frontend healthy, readiness успешен, регистрация доступна. Применён Alembic `b3f7a21c9d54 (head)`, ADMIN получил `user:read`/`user:write`; неаутентифицированный `GET /users` возвращает 401, страница `/users` отвечает 200. Telegram webhook без ошибок и pending updates, оба существующих чата остаются разрешёнными.
 - Текущий Alembic head: `b3f7a21c9d54`; self-registration и chat discovery используют существующую схему, а user administration добавляет только permissions и role assignments.
 
 ## 2. Целевая структура репозитория
