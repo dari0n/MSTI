@@ -56,7 +56,8 @@ Permissions имеют формат `resource:action`. Проверка выпо
 | `moderation:read`, `moderation:approve` | Moderation |
 | `audit:read` | Audit logs |
 | `settings:read`, `settings:write`, `settings:secrets` | Settings |
-| `user:manage` | Users и roles |
+| `user:read` | Список пользователей, их роли и MFA status |
+| `user:write` | Назначение ролей `ADMIN`/`READ_ONLY` |
 
 ### 2.3. Telegram webhook
 
@@ -174,6 +175,15 @@ Durable Operation API для этих сценариев ещё не реали�
 | POST | `/auth/mfa/confirm` | Подтвердить TOTP, завершить вход и получить recovery codes |
 | POST | `/auth/mfa/reset` | Сбросить MFA с паролем и причиной, отозвать остальные сессии и начать повторную привязку |
 | POST | `/auth/mfa/disable` | Отключить MFA с повторной аутентификацией; запрещено последнему admin без policy exception |
+
+Управление учётными записями:
+
+| Method | Path | Permission | Назначение |
+|---|---|---|---|
+| GET | `/users?q=&limit=&offset=` | `user:read` | Список пользователей, ролей, permissions, MFA status и resource version |
+| PATCH | `/users/{user_id}/roles` | `user:write` | Назначить ровно одну роль `ADMIN` или `READ_ONLY` |
+
+`PATCH /users/{user_id}/roles` принимает `{role, reason}` и требует `If-Match: "<resource_version>"`; успешный ответ содержит новый `ETag`. Собственная роль не изменяется (`SELF_ROLE_CHANGE_NOT_ALLOWED`), последний активный администратор не понижается (`LAST_ADMIN_REQUIRED`), повтор текущей роли отклоняется (`ROLE_UNCHANGED`). При успехе все активные сессии цели отзываются, а `auth.user.role_update` сохраняет actor, причину и redacted role/version diff без учётных данных и токенов.
 
 ### 7.2. Dashboard
 

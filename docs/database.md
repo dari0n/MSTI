@@ -14,7 +14,7 @@
 
 ## 1.1. Физически реализованный Phase 2 slice
 
-Миграции `4f99a52d7c10`, `9a7c4e2f61b0`, `c5e8a41f92b7`, `d7f3a91c54e2` и `e8a2c4f61b37` создают/уточняют физические таблицы `sources`, `source_health`, `source_fetch_history`, `source_items`, `vulnerabilities`, `cve_records`, `vulnerability_sources`, `vulnerability_snapshots`, `affected_products`, `affected_version_ranges`, `moderation_queue` и `moderation_history`, а также `vulnerabilities.categories`. Миграция `d7f3a91c54e2` добавляет permissions `moderation:read`/`moderation:approve` существующей роли `ADMIN`; текущий head — `e8a2c4f61b37`. Остальные сущности этого документа, включая `security_advisories`, `correlation_events`, `assets` и `exploit_evidence`, пока являются целевой моделью, а не созданными таблицами.
+Миграции `4f99a52d7c10`, `9a7c4e2f61b0`, `c5e8a41f92b7`, `d7f3a91c54e2` и `e8a2c4f61b37` создают/уточняют физические таблицы `sources`, `source_health`, `source_fetch_history`, `source_items`, `vulnerabilities`, `cve_records`, `vulnerability_sources`, `vulnerability_snapshots`, `affected_products`, `affected_version_ranges`, `moderation_queue` и `moderation_history`, а также `vulnerabilities.categories`. Миграция `d7f3a91c54e2` добавляет permissions `moderation:read`/`moderation:approve` существующей роли `ADMIN`. Миграция `b3f7a21c9d54` идемпотентно добавляет `user:read`/`user:write` и назначает их существующей роли `ADMIN`; текущий head — `b3f7a21c9d54`. Остальные сущности этого документа, включая `security_advisories`, `correlation_events`, `assets` и `exploit_evidence`, пока являются целевой моделью, а не созданными таблицами.
 
 Текущие отличия среза от полной проектной модели:
 
@@ -480,6 +480,8 @@ erDiagram
 Permissions имеют формат `resource:action`, например `asset:write`, `source:sync`, `moderation:approve`, `publication:republish`, `settings:secrets`. Роль не подменяет проверку конкретного permission.
 
 `audit_logs` содержит actor, action, target, reason, request ID и redacted diff. Секреты и токены в diff не попадают.
+
+Для управления пользователями `users.version` служит resource version и передаётся через `ETag`/`If-Match`. Смена роли обновляет `user_roles`, увеличивает версию, отзывает активные строки `sessions` и добавляет `auth.user.role_update` в `audit_logs` в одной транзакции. Последний активный `ADMIN` защищён от понижения; новые permissions `user:read` и `user:write` назначаются роли `ADMIN` миграцией `b3f7a21c9d54`.
 
 ## 10. AI и выполнение задач
 

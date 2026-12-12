@@ -24,6 +24,13 @@
 - Добавлен audit `auth.user.register` без пароля и секретов. Web UI входа содержит форму регистрации с подтверждением пароля и существующий MFA enrollment flow.
 - Миграция схемы не требуется: используются существующие `users`, `roles`, `permissions`, `user_roles`, `sessions` и `mfa_credentials`.
 
+### User administration — 2026-12-12
+
+- Добавлены `GET /api/v1/users` и `PATCH /api/v1/users/{user_id}/roles`, Web UI **Пользователи** с поиском, пагинацией и назначением ролей `READ_ONLY`/`ADMIN`.
+- Добавлены permissions `user:read` и `user:write`; миграция `b3f7a21c9d54` назначает их существующей роли `ADMIN`.
+- Смена роли требует причину, CSRF и `If-Match`, увеличивает resource version, отзывает все активные сессии пользователя и создаёт audit `auth.user.role_update` без паролей, TOTP и session tokens.
+- Запрещены изменение собственной роли, повтор уже назначенной роли и понижение последнего активного администратора. Повторный вход после изменения применяет новый набор permissions.
+
 ### Phase 2 — Intelligence Sources
 
 #### Slice 1 — базовые connectors и ingestion
@@ -93,16 +100,18 @@
 - `9a7c4e2f61b0` — различение affected products по CPE.
 - `c5e8a41f92b7` — version ranges и product filters.
 - `d7f3a91c54e2` — intelligence moderation и permissions.
-- `e8a2c4f61b37` — deterministic vulnerability categories; текущий head.
+- `e8a2c4f61b37` — deterministic vulnerability categories.
+- `b3f7a21c9d54` — user administration permissions; текущий head.
 - Для source history/items API новая миграция не потребовалась: `source_items` и `source_fetch_history` уже существовали.
 
 ### Проверка текущего состояния
 
-- Backend Ruff: успешно после добавления self-registration и Telegram chat discovery.
-- Backend pytest: **108 passed, 5 skipped**. Skip относится к opt-in live/окружению, а не к скрытию failed tests.
+- Backend Ruff: успешно после добавления user administration.
+- Backend pytest: **113 passed, 5 skipped**. Skip относится к opt-in live/окружению, а не к скрытию failed tests.
 - Frontend ESLint, TypeScript и Next.js production build: успешно.
-- `docs/openapi.yaml`: **110 уникальных operationId**, дублей нет, локальные refs разрешаются.
-- DEV Docker backend/frontend пересобраны после регистрации и chat discovery; backend healthy.
+- `docs/openapi.yaml`: **112 уникальных operationId**, дублей нет, локальные refs разрешаются.
+- DEV Docker backend/frontend пересобраны после user administration; backend healthy, PostgreSQL migration `b3f7a21c9d54 (head)` применена, обе permissions назначены ADMIN.
+- Browser E2E user administration выполнен: список и поиск работают, self-change disabled, повышение `READ_ONLY → ADMIN` через reason dialog успешно, повторный вход показывает ADMIN и 16 permissions. Понижение вторым администратором возвращает `READ_ONLY`, старая сессия получает 401, навигация ограничена пятью read-only разделами. Оба изменения записаны в audit, горизонтального переполнения нет, временные пользователи удалены.
 - Browser E2E self-registration выполнен: несовпадающие пароли отклонены, регистрация и QR/TOTP enrollment успешны, recovery codes показаны, повторный вход требует TOTP. Роль `READ_ONLY` подтверждена; Dashboard, Vulnerabilities, Sources, Moderation и Telegram Chats открываются, Settings/Audit отсутствуют. API и frontend resources после успешной регистрации отвечают 200, горизонтального переполнения нет. Временный пользователь удалён.
 - Production `https://msti.sectool.ru` обновлён: все контейнеры запущены, backend/frontend healthy, readiness и `GET /auth/registration` успешны, регистрация включена. Alembic остаётся `e8a2c4f61b37`; Telegram webhook активен без pending updates и ошибок, существующий разрешённый чат и его настройки сохранены.
 - Docker backend/frontend пересобраны; backend healthy, `GET /api/v1/health/ready` возвращает `{"status":"ready","database":"ok"}`.

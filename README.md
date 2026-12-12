@@ -8,6 +8,7 @@
 - Argon2id, серверные сессии, HttpOnly/Secure/SameSite cookies и CSRF.
 - Обязательная TOTP MFA для администратора, QR-привязка при первом входе, одноразовые recovery codes и аудируемый сброс второго фактора.
 - Permission-based RBAC; bootstrap первого администратора через CLI.
+- Раздел **Пользователи** для смены ролей `READ_ONLY` ↔ `ADMIN` с причиной, optimistic locking, audit и отзывом активных сессий. Нельзя изменить собственную роль или понизить последнего активного администратора.
 - Опциональная самостоятельная регистрация с ролью `READ_ONLY`, минимальным набором read permissions и обязательной TOTP-привязкой. По умолчанию выключена через `MAILSEC_REGISTRATION_ENABLED=false`.
 - Telegram whitelist: событие `my_chat_member` автоматически добавляет чат выключенным после добавления бота; удаление бота отключает чат. Явные enable/disable, блокировка и soft delete сохраняются.
 - Optimistic locking через `If-Match` и версии ресурсов.

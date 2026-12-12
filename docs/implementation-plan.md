@@ -25,6 +25,7 @@
 - **Phase 2, седьмой vertical slice:** добавлена детерминированная многозначная category classification по CWE и явным терминам источника. Категории сохраняются в уязвимости, возвращаются API, настраиваются для каждого Telegram-чата и повторно проверяются при approve. Продуктовые фильтры поддерживают точную пару, Product любого вендора и Vendor-only для всех продуктов производителя. Добавлены unit/integration tests для классификации, валидации, маршрутизации и смены фильтров.
 - **Phase 2, восьмой vertical slice:** добавлены read-only source history/items API и Web UI. `GET /sources/{id}/history` поддерживает status/limit/offset, `GET /sources/{id}/items` — q/limit/offset, а detail endpoint возвращает полный текст и raw JSON только для записи того же источника. В карточке источника доступны поиск, пагинация, статусы, счётчики, длительность, ошибки и безопасные external links. Добавлены integration tests для сортировки, фильтров, пустых выдач, 404, source scope и авторизации.
 - **Self-registration:** добавлены отключаемые `GET /auth/registration` и `POST /auth/register`, роль `READ_ONLY` с минимальными read permissions, обязательная TOTP-привязка, audit и переключатель регистрации в Web UI. По умолчанию регистрация выключена; миграция схемы не требуется.
+- **User administration:** добавлены список пользователей и смена `READ_ONLY` ↔ `ADMIN` через Web UI/API, permissions `user:read`/`user:write`, обязательные reason и `If-Match`, запрет self-change и понижения последнего активного администратора, отзыв сессий цели и audit. Миграция `b3f7a21c9d54` назначает новые permissions существующей роли `ADMIN`.
 - **Telegram chat discovery:** `my_chat_member` автоматически создаёт выключенный чат после добавления бота, повтор идемпотентен, а удаление бота отключает разрешённый чат. Добавлены audit и webhook integration tests.
 - **Phase 2 ещё не завершена:** vendor/threat/protocol intelligence, smart correlation, AI editor и весь заявленный тестовый контур остаются в работе. Отдельные source test/enable/disable endpoints и durable async manual sync не реализованы; enable/disable выполняется через `PATCH`. Asset/exploit matching и `publication_frequency_seconds` в этом срезе не применяются. Полный Asset Matching с инвентарём относится к Phase 4. CVE.org mass listing требует отдельных Bulk Download credentials и не выдаётся за публичную интеграцию.
 
@@ -37,12 +38,14 @@
 
 ### Фактическая проверка 2026-12-12
 
+- User administration: backend Ruff и pytest — **113 passed, 5 skipped**; frontend ESLint, TypeScript и production build успешны. `docs/openapi.yaml` содержит 112 уникальных operationId, все локальные refs разрешаются. Покрыты ADMIN/READ_ONLY authorization, повышение и понижение роли, новые permissions после повторного входа, отзыв сессий, audit, 403/404/409/422/428, self-change и last-admin invariants.
+- DEV Docker backend/frontend пересобраны и healthy, readiness успешен, PostgreSQL migration `b3f7a21c9d54 (head)` применена, `user:read`/`user:write` назначены ADMIN. Browser E2E подтвердил список, поиск, disabled self-change, повышение через reason dialog, повторный вход с ADMIN, понижение вторым администратором, `401` в старой сессии и возврат READ_ONLY UI. Audit содержит оба diff; горизонтального переполнения нет, временные пользователи удалены.
 - Backend Ruff и pytest после self-registration и Telegram chat discovery: **108 passed, 5 skipped**; opt-in live tests не входят в основной набор.
 - Frontend ESLint, TypeScript и production build после добавления формы регистрации: успешно.
 - `docs/openapi.yaml`: 110 уникальных operationId, дублей и неразрешённых локальных refs нет.
 - DEV Docker backend/frontend пересобраны, backend healthy. Browser E2E self-registration пройден: валидация паролей, регистрация, QR/TOTP enrollment, recovery codes и повторный TOTP login. Подтверждены `READ_ONLY`, пять разрешённых разделов и отсутствие Settings/Audit; временный пользователь удалён.
 - Production `https://msti.sectool.ru` обновлён и проверен: все контейнеры запущены, backend/frontend healthy, readiness и регистрация доступны, Alembic `e8a2c4f61b37`, Telegram webhook без ошибок и pending updates. Существующий чат остаётся разрешённым, настройки сохранены.
-- Текущий Alembic head: `e8a2c4f61b37`; self-registration и chat discovery используют существующую схему и не требуют миграции.
+- Текущий Alembic head: `b3f7a21c9d54`; self-registration и chat discovery используют существующую схему, а user administration добавляет только permissions и role assignments.
 
 ## 2. Целевая структура репозитория
 

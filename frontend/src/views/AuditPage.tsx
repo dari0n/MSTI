@@ -9,7 +9,7 @@ import { api, errorMessage } from '@/lib/api'
 import type { AuditEntry } from '@/types'
 import { formatDate } from '@/components/StatusBadge'
 
-const actions = ['telegram.chat.create', 'telegram.chat.update', 'telegram.chat.enable', 'telegram.chat.disable', 'telegram.chat.remove', 'telegram.test.enqueue', 'settings.update', 'telegram.command.status']
+const actions = ['telegram.chat.create', 'telegram.chat.update', 'telegram.chat.enable', 'telegram.chat.disable', 'telegram.chat.remove', 'telegram.test.enqueue', 'settings.update', 'telegram.command.status', 'auth.user.register', 'auth.user.role_update']
 
 export default function AuditPage() {
   const [entries, setEntries] = useState<AuditEntry[]>([])

@@ -299,6 +299,7 @@ flowchart TD
 - Аутентификация через secure, HttpOnly, SameSite session cookie; session хранится server-side с rotation и expiration.
 - Пароли — Argon2id; MFA для администраторов и новых зарегистрированных пользователей — TOTP с одноразовыми recovery codes.
 - Самостоятельная регистрация по умолчанию выключена (`MAILSEC_REGISTRATION_ENABLED=false`). При включении создаётся только роль `READ_ONLY`; регистрация записывается в audit без пароля и сессионных секретов.
+- Управление пользователями разделено на `user:read` и `user:write`. Смена роли требует причину и `If-Match`, запрещена для собственной учётной записи и для понижения последнего активного `ADMIN`. Все активные сессии цели отзываются; решение фиксируется в audit без паролей, TOTP и session tokens.
 - Все mutating browser requests требуют CSRF token, кроме явно публичных login/register; последующие MFA mutations защищены CSRF partial session.
 - RBAC deny-by-default; permissions проверяются на каждом endpoint и на уровне сервиса.
 - Pydantic validation, SQLAlchemy bound parameters, output encoding в React.

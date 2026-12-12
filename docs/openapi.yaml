@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: MailSec Intelligence API
-  version: 2.0.0-slice.8.1
+  version: 2.0.0-slice.8.2
   description: |
-    REST API v1 MailSec Intelligence: целевой каталог дополнен фактическими контрактами Phase 1, восьми Phase 2 vertical slices и self-registration.
+    REST API v1 MailSec Intelligence: целевой каталог дополнен фактическими контрактами Phase 1, восьми Phase 2 vertical slices, self-registration и user administration.
     Для sources и vulnerabilities ниже описаны фактические и проектные операции; остальные разделы остаются проектными.
     Изменяющие browser-запросы, кроме публичных login/register, дополнительно требуют X-CSRF-Token.
     Секреты являются write-only и не присутствуют в response schemas.
@@ -13,6 +13,7 @@ security:
   - sessionCookie: []
 tags:
   - name: Auth
+  - name: Users
   - name: Dashboard
   - name: Vulnerabilities
   - name: Assets
@@ -211,6 +212,62 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/AuthSession'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      description: Lists users with roles and permissions; requires user:read.
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string, maxLength: 320}
+        - {$ref: '#/components/parameters/Limit'}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Offset-paginated user list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserListResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /users/{user_id}/roles:
+    patch:
+      tags: [Users]
+      operationId: updateUserRole
+      description: Assigns ADMIN or READ_ONLY, revokes target sessions, and writes audit; requires user:write.
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserRoleUpdate'}
+      responses:
+        '200':
+          description: Updated user and resource version
+          headers:
+            ETag:
+              schema: {type: string, example: '"2"'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedUser'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '428':
+          description: If-Match is required
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /dashboard/summary:
     get:
       tags: [Dashboard]
@@ -1803,6 +1860,33 @@ components:
         roles: {type: array, items: {type: string}}
         permissions: {type: array, items: {type: string}}
         mfa_enabled: {type: boolean}
+    ManagedUser:
+      type: object
+      required: [id, email, roles, permissions, mfa_enabled, is_active, resource_version, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string, format: email}
+        roles: {type: array, items: {type: string, enum: [ADMIN, READ_ONLY]}}
+        permissions: {type: array, items: {type: string}}
+        mfa_enabled: {type: boolean}
+        is_active: {type: boolean}
+        resource_version: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    UserListResponse:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ManagedUser'}}
+        total: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        offset: {type: integer, minimum: 0}
+    UserRoleUpdate:
+      type: object
+      required: [role, reason]
+      properties:
+        role: {type: string, enum: [ADMIN, READ_ONLY]}
+        reason: {type: string, minLength: 3, maxLength: 1000}
     AuthSession:
       type: object
       required: [user, csrf_token]

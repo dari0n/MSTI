@@ -11,6 +11,20 @@ export interface Session {
   csrf_token: string
 }
 
+export interface ManagedUser extends User {
+  is_active: boolean
+  resource_version: number
+  created_at: string
+  updated_at: string
+}
+
+export interface UserListResponse {
+  items: ManagedUser[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export interface RegistrationAvailability {
   enabled: boolean
 }

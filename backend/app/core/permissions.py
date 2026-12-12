@@ -12,6 +12,8 @@ SOURCE_SYNC = "source:sync"
 VULNERABILITY_READ = "vulnerability:read"
 MODERATION_READ = "moderation:read"
 MODERATION_APPROVE = "moderation:approve"
+USER_READ = "user:read"
+USER_WRITE = "user:write"
 
 READ_ONLY_PERMISSIONS = (
     DASHBOARD_READ,
@@ -37,4 +39,6 @@ ALL_PERMISSIONS = (
     VULNERABILITY_READ,
     MODERATION_READ,
     MODERATION_APPROVE,
+    USER_READ,
+    USER_WRITE,
 )
