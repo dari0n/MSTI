@@ -38,5 +38,12 @@ backups/
 .DS_Store
 Thumbs.db
 
-# Local verification artifacts
+# Local verification and deployment artifacts
 .verification/
+.e2e-temp/
+.deploy/
+.ssh/
+
+# Packaging workspace and generated archive
+/src/
+/mailsec-intelligence-with-git.zip

@@ -8,6 +8,7 @@ interface AuthValue {
   user: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<LoginResult>
+  register: (email: string, password: string) => Promise<LoginResult>
   verifyMfa: (code: string) => Promise<void>
   enrollMfa: () => Promise<MFAEnrollment>
   confirmMfa: (code: string) => Promise<MFAConfirmation>
@@ -47,6 +48,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return result
   }
 
+  async function register(email: string, password: string) {
+    const result = await api.post<LoginResult>('/auth/register', { email, password })
+    setCsrfToken(result.csrf_token)
+    if (result.user) setUser(result.user)
+    return result
+  }
+
   async function verifyMfa(code: string) {
     const session = await api.post<Session>('/auth/mfa/verify', { code })
     setCsrfToken(session.csrf_token)
@@ -78,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, verifyMfa, enrollMfa, confirmMfa, completeMfa, resetMfa, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, loading, login, register, verifyMfa, enrollMfa, confirmMfa, completeMfa, resetMfa, logout }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {

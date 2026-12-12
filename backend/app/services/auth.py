@@ -118,13 +118,14 @@ async def login(
         raise unauthorized("Invalid email or password")
     mfa_enabled = bool(user.mfa and user.mfa.enabled)
     admin_requires_mfa = any(role.code == "ADMIN" for role in user.roles)
-    mfa_required = mfa_enabled or admin_requires_mfa
+    enrollment_required = user.mfa is not None and not mfa_enabled
+    mfa_required = mfa_enabled or admin_requires_mfa or enrollment_required
     tokens = await create_session(
         db,
         settings,
         user,
         mfa_verified=not mfa_required,
-        mfa_setup_required=mfa_required and not mfa_enabled,
+        mfa_setup_required=enrollment_required,
         user_agent=user_agent,
         ip_address=ip_address,
     )

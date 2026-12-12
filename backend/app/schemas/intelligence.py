@@ -74,6 +74,40 @@ class SyncResult(BaseModel):
     error: str | None = None
 
 
+class SourceFetchHistoryOut(BaseModel):
+    id: UUID
+    source_id: UUID
+    status: str
+    http_status: int | None
+    items_received: int
+    items_created: int
+    items_updated: int
+    duration_ms: int
+    error: str | None
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class SourceItemOut(BaseModel):
+    id: UUID
+    source_id: UUID
+    external_id: str
+    canonical_url: str | None
+    content_hash: str
+    language: str
+    source_published_at: datetime | None
+    source_modified_at: datetime | None
+    fetched_at: datetime
+    content_preview: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SourceItemDetailOut(SourceItemOut):
+    content_text: str
+    raw_payload: dict
+
+
 class VulnerabilityOut(BaseModel):
     id: UUID
     record_type: str
@@ -86,6 +120,7 @@ class VulnerabilityOut(BaseModel):
     cvss_vector: str | None
     cve_status: str | None
     cwe_ids: list[str]
+    categories: list[str]
     published_at: datetime | None
     last_modified_at: datetime | None
     first_seen_at: datetime
@@ -93,6 +128,36 @@ class VulnerabilityOut(BaseModel):
     sources: list[str]
 
 
+class AffectedVersionRangeOut(BaseModel):
+    id: UUID
+    version_scheme: str
+    status: str
+    introduced: str | None
+    fixed: str | None
+    last_affected: str | None
+    start_including: str | None
+    start_excluding: str | None
+    end_including: str | None
+    end_excluding: str | None
+    excluded_versions: list[str]
+    exact_versions: list[str]
+    all_versions: bool
+
+
+class AffectedProductOut(BaseModel):
+    vendor: str
+    product: str
+    cpe23: str
+    patch_status: str
+    conditions: dict
+    version_ranges: list[AffectedVersionRangeOut]
+
+
+class AffectedProductIdentityOut(BaseModel):
+    vendor: str
+    product: str
+
+
 class VulnerabilityDetailOut(VulnerabilityOut):
-    affected_products: list[dict]
+    affected_products: list[AffectedProductOut]
     snapshots_count: int

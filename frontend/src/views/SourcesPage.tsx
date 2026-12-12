@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { Activity, Database, LoaderCircle, Pencil, Plus, RefreshCw, Rss, ShieldCheck } from 'lucide-react'
+import { Activity, Database, History, LoaderCircle, Pencil, Plus, RefreshCw, Rss, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SourceDetailsDialog } from '@/components/SourceDetailsDialog'
 import { formatDate, StatusBadge } from '@/components/StatusBadge'
 import { api, errorMessage } from '@/lib/api'
 import type { IntelligenceSource, SyncResult } from '@/types'
@@ -30,6 +31,7 @@ export default function SourcesPage() {
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState(false)
   const [editing, setEditing] = useState<IntelligenceSource | null>(null)
+  const [details, setDetails] = useState<IntelligenceSource | null>(null)
   const [type, setType] = useState<keyof typeof descriptions>('CISA_KEV')
   const [name, setName] = useState('')
   const [interval, setInterval] = useState('3600')
@@ -107,7 +109,7 @@ export default function SourcesPage() {
     {loading && sources.length === 0 ? <div className="grid gap-4 lg:grid-cols-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-64" />)}</div> : sources.length === 0 ? <section className="panel px-6 py-16 text-center"><Rss className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h2 className="text-sm font-semibold">Источники ещё не подключены</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-5 text-muted-foreground">Добавьте CISA KEV, NVD, OSV, CVE.org, GitHub Advisories, RSS/Atom или Red Hat. Включённые источники запускаются автоматически по расписанию; повторные записи не создают дубликаты уязвимостей.</p><Button className="mt-5" onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Подключить первый источник</Button></section> : <div className="grid gap-4 xl:grid-cols-3">{sources.map((source) => <section key={source.id} className="panel flex flex-col">
       <div className="flex items-start justify-between gap-3 border-b border-border p-5"><div className="flex min-w-0 items-start gap-3"><div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10"><ShieldCheck className="h-4 w-4 text-primary" /></div><div className="min-w-0"><h2 className="truncate text-sm font-semibold" title={source.name}>{source.name}</h2><p className="mono mt-1 text-[10px] text-muted-foreground">{source.type}</p></div></div><StatusBadge status={source.health.status} /></div>
       <div className="flex-1 space-y-4 p-5"><p className="min-h-10 text-xs leading-5 text-muted-foreground">{descriptions[source.type][1]}</p><div className="grid grid-cols-2 gap-3 text-xs"><div><div className="text-muted-foreground">Записей</div><div className="mono mt-1 text-lg font-semibold">{source.health.item_count}</div></div><div><div className="text-muted-foreground">Интервал</div><div className="mono mt-1 text-lg font-semibold">{Math.round(source.poll_interval_seconds / 60)} мин</div></div></div><div className="text-xs"><span className="text-muted-foreground">Последний успех: </span>{formatDate(source.health.last_success_at)}</div>{source.health.last_error && <div className="rounded-md border border-destructive/30 bg-destructive/[.05] p-3 text-xs leading-5 text-[#f3a49e]">{source.health.last_error}</div>}</div>
-      <div className="flex items-center justify-between gap-2 border-t border-border p-4"><div className="flex items-center gap-2"><button type="button" role="switch" aria-checked={source.enabled} aria-label={`Автоматический сбор: ${source.name}`} onClick={() => toggle(source)} className={`relative h-6 w-11 shrink-0 rounded-full ${source.enabled ? 'bg-primary' : 'bg-secondary'}`}><span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform ${source.enabled ? 'translate-x-5' : 'translate-x-0'}`} /></button><span className="text-[11px] text-muted-foreground">{source.enabled ? 'Автосбор' : 'Отключён'}</span></div><div className="flex gap-1"><button className="table-button" onClick={() => openEdit(source)} aria-label={`Настроить: ${source.name}`}><Pencil className="h-4 w-4" /></button><Button size="sm" variant="outline" disabled={syncing === source.id || !source.enabled} onClick={() => sync(source)}>{syncing === source.id ? <LoaderCircle className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}Собрать</Button></div></div>
+      <div className="flex items-center justify-between gap-2 border-t border-border p-4"><div className="flex items-center gap-2"><button type="button" role="switch" aria-checked={source.enabled} aria-label={`Автоматический сбор: ${source.name}`} onClick={() => toggle(source)} className={`relative h-6 w-11 shrink-0 rounded-full ${source.enabled ? 'bg-primary' : 'bg-secondary'}`}><span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform ${source.enabled ? 'translate-x-5' : 'translate-x-0'}`} /></button><span className="text-[11px] text-muted-foreground">{source.enabled ? 'Автосбор' : 'Отключён'}</span></div><div className="flex gap-1"><button type="button" className="table-button" onClick={() => setDetails(source)} aria-label={`Записи и история: ${source.name}`}><History className="h-4 w-4" /></button><button type="button" className="table-button" onClick={() => openEdit(source)} aria-label={`Настроить: ${source.name}`}><Pencil className="h-4 w-4" /></button><Button size="sm" variant="outline" disabled={syncing === source.id || !source.enabled} onClick={() => sync(source)}>{syncing === source.id ? <LoaderCircle className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}Собрать</Button></div></div>
     </section>)}</div>}
     <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><Activity className="h-3.5 w-3.5" />Ошибки сети не скрываются: источник получает статус ERROR, а следующая попытка планируется автоматически.</div>
     <Dialog open={dialog} onOpenChange={setDialog}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>{editing ? 'Настройки источника' : 'Подключить источник'}</DialogTitle><DialogDescription>{descriptions[type][0]}. {type === 'RSS_ATOM' ? 'Разрешены только HTTPS-хосты из allowlist; redirects и частные адреса запрещены.' : 'Endpoint фиксирован на официальном домене.'}</DialogDescription></DialogHeader><form onSubmit={save} className="space-y-4">
@@ -130,5 +132,6 @@ export default function SourcesPage() {
       </>}
       <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setDialog(false)}>Отмена</Button><Button type="submit" disabled={saving}>{saving && <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />}Сохранить</Button></div>
     </form></DialogContent></Dialog>
+    {details && <SourceDetailsDialog key={details.id} source={details} onClose={() => setDetails(null)} />}
   </div>
 }

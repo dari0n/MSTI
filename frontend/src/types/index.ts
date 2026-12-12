@@ -11,6 +11,10 @@ export interface Session {
   csrf_token: string
 }
 
+export interface RegistrationAvailability {
+  enabled: boolean
+}
+
 export interface LoginResult {
   mfa_required: boolean
   mfa_setup_required: boolean
@@ -29,10 +33,16 @@ export interface MFAConfirmation {
   csrf_token: string
 }
 
+export interface VendorProduct {
+  vendor: string
+  product: string
+}
+
 export interface ChatSettings {
   language: string
   severity: string[]
   categories: string[]
+  vendor_products: VendorProduct[]
   asset_relevance: string[]
   exploit_intelligence: Record<string, boolean>
   weekly_digest: Record<string, unknown>
@@ -74,6 +84,7 @@ export interface Publication {
   chat_id: string
   delivery_key: string
   kind: string
+  subject: string | null
   status: string
   publication_reason: string
   telegram_message_id: number | null
@@ -83,6 +94,42 @@ export interface Publication {
   last_error: string | null
   created_at: string
   updated_at: string
+}
+
+export interface ModerationHistoryEntry {
+  id: string
+  action: 'SUBMITTED' | 'APPROVE' | 'REJECT'
+  actor_user_id: string | null
+  reason: string | null
+  created_at: string
+}
+
+export interface ModerationItem {
+  id: string
+  chat_id: string
+  chat_title: string
+  telegram_chat_id: number
+  vulnerability_id: string
+  vulnerability_revision: number
+  kind: 'VULNERABILITY_ALERT'
+  subject: string
+  title: string
+  severity: string | null
+  reason_code: 'APPROVAL_REQUIRED' | 'MISSING_CVSS' | 'INVALID_CVSS'
+  matched_products: VendorProduct[]
+  text: string
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  resource_version: number
+  decided_by_user_id: string | null
+  decision_reason: string | null
+  decided_at: string | null
+  publication_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ModerationDetail extends ModerationItem {
+  history: ModerationHistoryEntry[]
 }
 
 export interface AuditEntry {
@@ -105,6 +152,7 @@ export interface DashboardSummary {
   publications_sent: number
   publications_failed: number
   publications_pending: number
+  moderation_pending: number
   phase: string
   intelligence_status: string
 }
@@ -162,6 +210,47 @@ export interface SyncResult {
   error: string | null
 }
 
+export interface OffsetPage<T> {
+  items: T[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface SourceFetch {
+  id: string
+  source_id: string
+  status: 'RUNNING' | 'SUCCEEDED' | 'FAILED'
+  http_status: number | null
+  items_received: number
+  items_created: number
+  items_updated: number
+  duration_ms: number
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface SourceItem {
+  id: string
+  source_id: string
+  external_id: string
+  canonical_url: string | null
+  content_hash: string
+  language: string
+  source_published_at: string | null
+  source_modified_at: string | null
+  fetched_at: string
+  content_preview: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SourceItemDetail extends SourceItem {
+  content_text: string
+  raw_payload: Record<string, unknown>
+}
+
 export interface Vulnerability {
   id: string
   record_type: 'CVE' | 'ADVISORY'
@@ -174,6 +263,7 @@ export interface Vulnerability {
   cvss_vector: string | null
   cve_status: string | null
   cwe_ids: string[]
+  categories: string[]
   published_at: string | null
   last_modified_at: string | null
   first_seen_at: string
@@ -181,13 +271,30 @@ export interface Vulnerability {
   sources: string[]
 }
 
+export interface VersionRange {
+  id: string
+  version_scheme: string
+  status: 'AFFECTED' | 'UNAFFECTED'
+  introduced: string | null
+  fixed: string | null
+  last_affected: string | null
+  start_including: string | null
+  start_excluding: string | null
+  end_including: string | null
+  end_excluding: string | null
+  excluded_versions: string[]
+  exact_versions: string[]
+  all_versions: boolean
+}
+
 export interface VulnerabilityDetail extends Vulnerability {
   affected_products: Array<{
     vendor: string
     product: string
-    cpe23: string | null
+    cpe23: string
     patch_status: string
     conditions: Record<string, unknown>
+    version_ranges: VersionRange[]
   }>
   snapshots_count: number
 }

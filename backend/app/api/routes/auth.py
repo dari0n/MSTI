@@ -11,6 +11,8 @@ from app.schemas.auth import (
     MFAEnrollResponse,
     MFAResetRequest,
     MFAVerifyRequest,
+    RegisterRequest,
+    RegistrationStatus,
 )
 from app.services.auth import (
     complete_session,
@@ -24,6 +26,7 @@ from app.services.auth import (
     user_to_out,
     verify_mfa,
 )
+from app.services.registration import register_user
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -41,6 +44,31 @@ def set_session_cookie(response: Response, settings: Settings, raw_token: str) -
         secure=settings.secure_cookies,
         samesite="strict",
         path="/",
+    )
+
+
+@router.get("/registration", response_model=RegistrationStatus)
+async def registration_status_route(request: Request):
+    return RegistrationStatus(enabled=get_request_settings(request).registration_enabled)
+
+
+@router.post("/register", response_model=LoginResponse)
+async def register_route(payload: RegisterRequest, request: Request, response: Response, db: DB):
+    settings = get_request_settings(request)
+    user, tokens = await register_user(
+        db,
+        settings,
+        str(payload.email),
+        payload.password,
+        request.headers.get("User-Agent"),
+        request.client.host if request.client else None,
+    )
+    set_session_cookie(response, settings, tokens.raw_token)
+    return LoginResponse(
+        mfa_required=tokens.mfa_required,
+        mfa_setup_required=tokens.mfa_setup_required,
+        csrf_token=tokens.csrf_token,
+        user=None if tokens.mfa_required else user_to_out(user),
     )
 
 

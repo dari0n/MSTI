@@ -5,11 +5,12 @@ const labels: Record<string, string> = {
   FAILED: 'Ошибка', BLOCKED: 'Заблокировано', ENABLED: 'Разрешён', DISABLED: 'Отключён',
   QUEUED: 'В очереди', RUNNING: 'Выполняется', SUCCEEDED: 'Завершено',
   HEALTHY: 'Работает', ERROR: 'Ошибка', NEVER_RUN: 'Не запускался',
+  APPROVED: 'Одобрено', REJECTED: 'Отклонено',
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const good = ['SENT', 'ENABLED', 'SUCCEEDED'].includes(status)
-  const bad = ['FAILED', 'BLOCKED'].includes(status)
+  const good = ['SENT', 'ENABLED', 'SUCCEEDED', 'APPROVED'].includes(status)
+  const bad = ['FAILED', 'BLOCKED', 'REJECTED'].includes(status)
   return <Badge variant="outline" className={`gap-2 border-transparent px-2.5 py-1 text-[11px] font-medium ${good ? 'bg-primary/10 text-primary' : bad ? 'bg-destructive/10 text-[#f3a49e]' : 'bg-secondary text-muted-foreground'}`}><span className="status-dot" />{labels[status] || status}</Badge>
 }
 

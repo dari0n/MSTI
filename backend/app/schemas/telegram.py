@@ -1,16 +1,35 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.services.categories import CATEGORIES
 
 SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"}
 RELEVANCE = {"DIRECT_MATCH", "POTENTIAL_MATCH", "RELATED", "NOT_AFFECTED", "UNKNOWN"}
+
+
+class VendorProductIn(BaseModel):
+    vendor: str = Field(default="", max_length=255)
+    product: str = Field(default="", max_length=255)
+
+    @field_validator("vendor", "product")
+    @classmethod
+    def strip_names(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def vendor_or_product_present(self):
+        if not self.vendor and not self.product:
+            raise ValueError("vendor or product must be provided")
+        return self
 
 
 class ChatSettingsIn(BaseModel):
     language: str = Field(default="ru", min_length=2, max_length=10)
     severity: list[str] = ["CRITICAL", "HIGH"]
     categories: list[str] = []
+    vendor_products: list[VendorProductIn] = []
     asset_relevance: list[str] = ["DIRECT_MATCH", "POTENTIAL_MATCH"]
     exploit_intelligence: dict = {"confirmed": True, "kev": True, "public_poc": False}
     weekly_digest: dict = {
@@ -28,6 +47,19 @@ class ChatSettingsIn(BaseModel):
         if not value or not set(value) <= SEVERITIES:
             raise ValueError("severity contains unsupported values")
         return sorted(set(value))
+
+    @field_validator("categories")
+    @classmethod
+    def validate_categories(cls, value: list[str]) -> list[str]:
+        if not set(value) <= CATEGORIES:
+            raise ValueError("categories contains unsupported values")
+        return sorted(set(value))
+
+    @field_validator("vendor_products")
+    @classmethod
+    def deduplicate_products(cls, value: list[VendorProductIn]) -> list[VendorProductIn]:
+        unique = {(item.vendor.casefold(), item.product.casefold()): item for item in value}
+        return [unique[key] for key in sorted(unique)]
 
     @field_validator("asset_relevance")
     @classmethod
@@ -81,6 +113,7 @@ class PublicationOut(BaseModel):
     chat_id: UUID
     delivery_key: str
     kind: str
+    subject: str | None = None
     status: str
     publication_reason: str
     telegram_message_id: int | None

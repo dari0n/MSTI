@@ -11,6 +11,7 @@ from app.models.auth import (
 from app.models.base import Base
 from app.models.intelligence import (
     AffectedProduct,
+    AffectedVersionRange,
     CVERecord,
     Source,
     SourceFetchHistory,
@@ -20,16 +21,20 @@ from app.models.intelligence import (
     VulnerabilitySnapshot,
     VulnerabilitySource,
 )
+from app.models.moderation import ModerationHistory, ModerationItem
 from app.models.system import AuditLog, Operation, SystemSetting
 from app.models.telegram import Publication, PublicationHistory, TelegramChat, TelegramChatSettings
 
 __all__ = [
     "AffectedProduct",
+    "AffectedVersionRange",
     "AuditLog",
     "AuthSession",
     "Base",
     "CVERecord",
     "MFACredential",
+    "ModerationHistory",
+    "ModerationItem",
     "Operation",
     "Permission",
     "Publication",

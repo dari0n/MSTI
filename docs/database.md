@@ -14,7 +14,7 @@
 
 ## 1.1. Физически реализованный Phase 2 slice
 
-Миграции `4f99a52d7c10` и `9a7c4e2f61b0` создают/уточняют физические таблицы `sources`, `source_health`, `source_fetch_history`, `source_items`, `vulnerabilities`, `cve_records`, `vulnerability_sources`, `vulnerability_snapshots` и `affected_products`. Остальные сущности этого документа, включая `affected_version_ranges`, `security_advisories`, `correlation_events`, `assets` и `exploit_evidence`, пока являются целевой моделью, а не созданными таблицами.
+Миграции `4f99a52d7c10`, `9a7c4e2f61b0`, `c5e8a41f92b7`, `d7f3a91c54e2` и `e8a2c4f61b37` создают/уточняют физические таблицы `sources`, `source_health`, `source_fetch_history`, `source_items`, `vulnerabilities`, `cve_records`, `vulnerability_sources`, `vulnerability_snapshots`, `affected_products`, `affected_version_ranges`, `moderation_queue` и `moderation_history`, а также `vulnerabilities.categories`. Миграция `d7f3a91c54e2` добавляет permissions `moderation:read`/`moderation:approve` существующей роли `ADMIN`; текущий head — `e8a2c4f61b37`. Остальные сущности этого документа, включая `security_advisories`, `correlation_events`, `assets` и `exploit_evidence`, пока являются целевой моделью, а не созданными таблицами.
 
 Текущие отличия среза от полной проектной модели:
 
@@ -22,7 +22,9 @@
 - В SQLite и PostgreSQL текущие JSON-поля используют SQLAlchemy `JSON`; переход на PostgreSQL `JSONB` и дополнительные индексы не выполнялся.
 - `source_items` имеет фактический unique `(source_id, external_id)`; дополнительного unique по `(source_id, canonical_url, content_hash)` нет.
 - `affected_products` имеет unique `(vulnerability_id, source_item_id, vendor, product, cpe23)`. Отсутствующий CPE нормализуется в пустую строку, чтобы unique работал одинаково в PostgreSQL и SQLite.
-- OSV ranges/versions, CVE JSON 5 affected versions, GitHub vulnerable ranges/first patched version и Red Hat affected releases/package states сохраняются в `affected_products.applicability_conditions`; отдельные `affected_version_ranges` ещё не создаются. Red Hat CPE 2.2 сохраняется в conditions, а `cpe23` остаётся пустым.
+- Явные OSV ranges/versions, CVE JSON 5 affected versions, NVD CPE bounds, строго разобранные GitHub vulnerable ranges/first patched version и Red Hat fixed/Not affected evidence нормализуются в `affected_version_ranges`. Исходные данные также остаются в `affected_products.applicability_conditions`; Red Hat CPE 2.2 сохраняется в conditions, а `cpe23` остаётся пустым. Неподдерживаемые выражения не превращаются в предполагаемые диапазоны. Unique `(affected_product_id, identity_hash)` обеспечивает идемпотентность; stale ranges удаляются из текущего состояния без удаления snapshots.
+- `vulnerabilities.categories` хранит детерминированные категории, полученные из явных CWE и устойчивых терминов заголовка/описания. Для записей до миграции список вычисляется из сохранённых CWE/текста при чтении и маршрутизации. `telegram_chat_settings.category_filter` пустой означает все категории, иначе требуется хотя бы одно пересечение.
+- `telegram_chat_settings.vendor_product_filter` хранит список объектов `{vendor, product}`. Пустой список не ограничивает продукты; пустой `vendor` означает точный product независимо от vendor, пустой `product` — все продукты указанного vendor. Оба поля не могут быть пустыми. Настройки категорий и продуктов сохраняются через API/UI, применяются при создании `VULNERABILITY_ALERT` и повторно проверяются при approve. `AUTOMATIC` с валидным официальным CVSS создаёт запись в `telegram_publications`; `APPROVAL_REQUIRED` и отсутствие CVSS создают `moderation_queue`. Стабильный `delivery_key` содержит chat, vulnerability, revision и kind. Asset/exploit matching и `publication_frequency_seconds` в этом срезе не применяются.
 - `vulnerabilities.record_type` использует `CVE` или `ADVISORY`. GHSA и RSS/Atom entry без CVE имеют `advisory_id = normalization_key` в API и не создают связанную строку `cve_records`. Multi-CVE feed entry создаёт отдельные `source_items` с суффиксом `#CVE-ID`.
 - `source_health.checkpoint` хранит GitHub `modified_since`/незавершённый `next_cursor` и RSS/Atom `etag`/`last_modified`; новый checkpoint фиксируется только после успешного ingestion. HTTP 304 сохраняет прежний checkpoint и создаёт успешный fetch с нулём records.
 - `cve_records` хранит одну текущую выбранную CVSS-оценку и `cvss_source`; полный исходный набор метрик остаётся в `source_items.raw_payload` и snapshots.
@@ -104,6 +106,7 @@ erDiagram
         string title
         text canonical_summary
         string normalization_key UK
+        jsonb categories
         timestamptz first_seen_at
         timestamptz last_seen_at
         integer version
@@ -140,6 +143,7 @@ erDiagram
         uuid id PK
         uuid affected_product_id FK
         string version_scheme
+        string status
         string introduced
         string fixed
         string last_affected
@@ -148,6 +152,9 @@ erDiagram
         string end_including
         string end_excluding
         jsonb excluded_versions
+        jsonb exact_versions
+        boolean all_versions
+        string identity_hash
     }
 ```
 
@@ -397,10 +404,12 @@ erDiagram
 |---|---|---|
 | `telegram_chats` | Whitelist identity и состояние чата | Telegram ID — `BIGINT`, internal ID — UUID; unique external ID |
 | `telegram_chat_settings` | Персональные фильтры и режимы | one-to-one; значения фильтров валидируются схемой |
-| `moderation_queue` | Ожидающие решения материалы | unique active item + requested action; assignee и due date опциональны |
-| `moderation_history` | Approve/reject/edit/cancel с reason и diff | append-only |
+| `moderation_queue` | Intelligence-материалы и решения reviewer | unique `(chat_id, vulnerability_id, vulnerability_revision, kind)`; `PENDING/APPROVED/REJECTED`, optimistic `version`, reason и publication reference |
+| `moderation_history` | События `SUBMITTED`, `APPROVE`, `REJECT` с actor/reason | append-only |
 | `telegram_publications` | Durable outbox и текущее delivery state | ровно один из `news_item_id`, `weekly_report_id`; unique `delivery_key` |
 | `publication_history` | Каждая попытка отправки | unique `(publication_id, attempt_number)`; append-only |
+
+В физическом intelligence slice `moderation_queue.payload` сохраняет immutable текст и matched products для review. Одна запись соответствует конкретной revision и чату. Approve инкрементирует версию и связывает запись с обычным durable outbox; reject сохраняет решение без publication. Назначение reviewer, edit/cancel и due date остаются целевой моделью и не реализованы.
 
 Автоматический delivery key формируется детерминированно из `chat_id + event_id + content_revision + notification_type`. Ручной republish использует `manual:<uuid>`, reason и actor.
 
@@ -466,7 +475,7 @@ erDiagram
 - `ADMIN` — полное управление, включая secrets policy и republish.
 - `ANALYST` — просмотр, редактирование анализа, moderation без управления пользователями/секретами.
 - `PUBLISHER` — moderation approval и публикация без управления RBAC.
-- `READ_ONLY` — просмотр разрешённых ресурсов.
+- `READ_ONLY` — просмотр разрешённых ресурсов. При первой самостоятельной регистрации роль создаётся с `dashboard:read`, `vulnerability:read`, `source:read`, `moderation:read`, `telegram:read` и `publication:read`; права на запись, audit и settings не выдаются.
 
 Permissions имеют формат `resource:action`, например `asset:write`, `source:sync`, `moderation:approve`, `publication:republish`, `settings:secrets`. Роль не подменяет проверку конкретного permission.
 

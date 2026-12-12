@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -8,7 +8,11 @@ from app.core import permissions
 from app.core.config import Settings
 from app.schemas.common import ActionRequest
 from app.schemas.intelligence import (
+    AffectedProductIdentityOut,
     SourceCreate,
+    SourceFetchHistoryOut,
+    SourceItemDetailOut,
+    SourceItemOut,
     SourceOut,
     SourceUpdate,
     SyncResult,
@@ -18,7 +22,11 @@ from app.services.intelligence import (
     create_source,
     delete_source,
     get_source,
+    get_source_item,
     get_vulnerability,
+    list_affected_product_identities,
+    list_source_history,
+    list_source_items,
     list_sources,
     list_vulnerabilities,
     source_to_out,
@@ -57,6 +65,49 @@ async def sources_get(source_id: UUID, request: Request, db: DB, _: SourceRead, 
     return source_to_out(settings(request), source)
 
 
+@router.get("/sources/{source_id}/history")
+async def source_history_list(
+    source_id: UUID,
+    db: DB,
+    _: SourceRead,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    status: Literal["RUNNING", "SUCCEEDED", "FAILED"] | None = Query(default=None),
+):
+    items, total = await list_source_history(db, source_id, limit, offset, status)
+    return {
+        "items": [
+            SourceFetchHistoryOut.model_validate(item, from_attributes=True) for item in items
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.get("/sources/{source_id}/items")
+async def source_items_list(
+    source_id: UUID,
+    db: DB,
+    _: SourceRead,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    q: str | None = Query(default=None, max_length=200),
+):
+    items, total = await list_source_items(db, source_id, limit, offset, q)
+    return {
+        "items": [SourceItemOut.model_validate(item) for item in items],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.get("/sources/{source_id}/items/{item_id}", response_model=SourceItemDetailOut)
+async def source_items_get(source_id: UUID, item_id: UUID, db: DB, _: SourceRead):
+    return await get_source_item(db, source_id, item_id)
+
+
 @router.patch("/sources/{source_id}", response_model=SourceOut)
 async def sources_update(
     source_id: UUID, payload: SourceUpdate, request: Request, db: DB, context: SourceWrite
@@ -74,6 +125,11 @@ async def sources_delete(source_id: UUID, payload: ActionRequest, db: DB, contex
 @router.post("/sources/{source_id}/sync", response_model=SyncResult)
 async def sources_sync(source_id: UUID, request: Request, db: DB, context: SourceSync):
     return await sync_source(db, settings(request), source_id, context.user.id)
+
+
+@router.get("/affected-products", response_model=list[AffectedProductIdentityOut])
+async def affected_products_list(db: DB, _: VulnerabilityRead):
+    return await list_affected_product_identities(db)
 
 
 @router.get("/vulnerabilities")

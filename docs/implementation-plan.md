@@ -19,9 +19,30 @@
 - **Phase 2, первый vertical slice:** реализованы CISA KEV, NVD CVE API 2.0 и OSV; source registry/health/scheduling, дедупликация, snapshots, canonical CVE, affected products, Web UI источников и ленты. Fixture/integration tests и live smoke проверены.
 - **Phase 2, второй vertical slice:** добавлены CVE.org public single-record API и GitHub Global Security Advisories REST API. Реализованы CVE JSON 5 CNA/ADP normalization, GHSA без CVE, affected packages/patch data, GitHub cursor pagination и transactional checkpoints, fixture и opt-in live tests.
 - **Phase 2, третий vertical slice:** добавлены generic RSS/Atom и reusable vendor CVE framework с реальным Red Hat Security Data API. RSS/Atom поддерживает HTTPS host allowlist, DNS/IP SSRF policy, conditional requests и multi-CVE entries; Red Hat сохраняет CVSS v3, CWE, affected releases/package states и CPE без подмены CPE 2.2 на 2.3.
-- **Phase 2 ещё не завершена:** полноценные structured version ranges, vendor/threat/protocol intelligence, полный source history/items API и весь заявленный тестовый контур остаются в работе. CVE.org mass listing требует отдельных Bulk Download credentials и не выдаётся за публичную интеграцию.
+- **Phase 2, четвёртый vertical slice:** добавлены `affected_version_ranges` с детерминированной идентичностью и нормализацией явных диапазонов OSV, CVE JSON 5, NVD, GitHub и Red Hat. Comparator `version-ranges-v1` покрывает SemVer, PEP 440, exact/opaque versions, исключения, fixed patches, `NOT_AFFECTED` и осторожный `UNKNOWN/POTENTIAL_MATCH`. Для Telegram-чатов добавлены настройка `vendor_products` и каталог обнаруженных продуктов; пустой список означает все продукты.
+- **Phase 2, пятый vertical slice:** automatic vulnerability alerts создаются в durable outbox в транзакции ingestion с учётом официального CVSS/severity и per-chat vendor/product filters. Отдельные сценарии Postfix и Microsoft Exchange Server, dedupe по chat/vulnerability/revision, unaffected-продукты и безопасные политики проверены fixture/integration tests; Publisher проверен fake bot без Telegram API. В publication API/UI добавлены `kind` и `subject`.
+- **Phase 2, шестой vertical slice:** добавлена persistent moderation queue для `APPROVAL_REQUIRED` и записей без официального CVSS. Реализованы list/detail/approve/reject API и Web UI, RBAC permissions, CSRF, `If-Match`, повторная проверка актуальных фильтров, append-only history/audit и создание обычного durable outbox только после approve. Reject не создаёт publication; missing CVSS никогда не отправляется автоматически. Dashboard показывает количество ожидающих решений.
+- **Phase 2, седьмой vertical slice:** добавлена детерминированная многозначная category classification по CWE и явным терминам источника. Категории сохраняются в уязвимости, возвращаются API, настраиваются для каждого Telegram-чата и повторно проверяются при approve. Продуктовые фильтры поддерживают точную пару, Product любого вендора и Vendor-only для всех продуктов производителя. Добавлены unit/integration tests для классификации, валидации, маршрутизации и смены фильтров.
+- **Phase 2, восьмой vertical slice:** добавлены read-only source history/items API и Web UI. `GET /sources/{id}/history` поддерживает status/limit/offset, `GET /sources/{id}/items` — q/limit/offset, а detail endpoint возвращает полный текст и raw JSON только для записи того же источника. В карточке источника доступны поиск, пагинация, статусы, счётчики, длительность, ошибки и безопасные external links. Добавлены integration tests для сортировки, фильтров, пустых выдач, 404, source scope и авторизации.
+- **Self-registration:** добавлены отключаемые `GET /auth/registration` и `POST /auth/register`, роль `READ_ONLY` с минимальными read permissions, обязательная TOTP-привязка, audit и переключатель регистрации в Web UI. По умолчанию регистрация выключена; миграция схемы не требуется.
+- **Telegram chat discovery:** `my_chat_member` автоматически создаёт выключенный чат после добавления бота, повтор идемпотентен, а удаление бота отключает разрешённый чат. Добавлены audit и webhook integration tests.
+- **Phase 2 ещё не завершена:** vendor/threat/protocol intelligence, smart correlation, AI editor и весь заявленный тестовый контур остаются в работе. Отдельные source test/enable/disable endpoints и durable async manual sync не реализованы; enable/disable выполняется через `PATCH`. Asset/exploit matching и `publication_frequency_seconds` в этом срезе не применяются. Полный Asset Matching с инвентарём относится к Phase 4. CVE.org mass listing требует отдельных Bulk Download credentials и не выдаётся за публичную интеграцию.
 
 Зафиксированный срез не означает выполнение общего Phase 2 exit gate по всем connectors. Следующие коммиты должны закрывать оставшиеся источники и негативные сценарии отдельно.
+
+### Фактическая проверка 2026-12-11
+
+- Browser check восьмого slice выполнен только read-only GET requests без сохранения настроек и без ручного source sync.
+- Полный список изменений, миграций и ограничений зафиксирован в корневом `CHANGELOG.md`.
+
+### Фактическая проверка 2026-12-12
+
+- Backend Ruff и pytest после self-registration и Telegram chat discovery: **108 passed, 5 skipped**; opt-in live tests не входят в основной набор.
+- Frontend ESLint, TypeScript и production build после добавления формы регистрации: успешно.
+- `docs/openapi.yaml`: 110 уникальных operationId, дублей и неразрешённых локальных refs нет.
+- DEV Docker backend/frontend пересобраны, backend healthy. Browser E2E self-registration пройден: валидация паролей, регистрация, QR/TOTP enrollment, recovery codes и повторный TOTP login. Подтверждены `READ_ONLY`, пять разрешённых разделов и отсутствие Settings/Audit; временный пользователь удалён.
+- Production `https://msti.sectool.ru` обновлён и проверен: все контейнеры запущены, backend/frontend healthy, readiness и регистрация доступны, Alembic `e8a2c4f61b37`, Telegram webhook без ошибок и pending updates. Существующий чат остаётся разрешённым, настройки сохранены.
+- Текущий Alembic head: `e8a2c4f61b37`; self-registration и chat discovery используют существующую схему и не требуют миграции.
 
 ## 2. Целевая структура репозитория
 

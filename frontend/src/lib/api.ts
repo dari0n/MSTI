@@ -19,7 +19,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const method = (init.method || 'GET').toUpperCase()
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
-  if (!['GET', 'HEAD'].includes(method) && path !== '/auth/login' && csrfToken) {
+  if (!['GET', 'HEAD'].includes(method) && !['/auth/login', '/auth/register'].includes(path) && csrfToken) {
     headers.set('X-CSRF-Token', csrfToken)
   }
   const response = await fetch(`/api/v1${path}`, {
@@ -31,7 +31,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const credentialErrors = ['/auth/login', '/auth/mfa/verify', '/auth/mfa/confirm', '/auth/mfa/reset']
+    const credentialErrors = ['/auth/login', '/auth/register', '/auth/mfa/verify', '/auth/mfa/confirm', '/auth/mfa/reset']
     if (response.status === 401 && !credentialErrors.includes(path)) {
       window.dispatchEvent(new Event('mailsec:unauthorized'))
     }

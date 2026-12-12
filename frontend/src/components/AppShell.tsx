@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Activity, Bug, FileClock, LayoutDashboard, LogOut, Rss, Send, Settings, ShieldCheck } from 'lucide-react'
+import { Activity, Bug, ClipboardCheck, FileClock, LayoutDashboard, LogOut, Rss, Send, Settings, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
@@ -12,6 +12,7 @@ const navigation = [
   { to: '/', label: 'Обзор', icon: LayoutDashboard, permission: 'dashboard:read' },
   { to: '/vulnerabilities', label: 'Уязвимости', icon: Bug, permission: 'vulnerability:read' },
   { to: '/sources', label: 'Источники', icon: Rss, permission: 'source:read' },
+  { to: '/moderation', label: 'Модерация', icon: ClipboardCheck, permission: 'moderation:read' },
   { to: '/chats', label: 'Telegram-чаты', icon: Send, permission: 'telegram:read' },
   { to: '/audit', label: 'Аудит', icon: FileClock, permission: 'audit:read' },
   { to: '/settings', label: 'Настройки', icon: Settings, permission: 'settings:read' },
@@ -21,6 +22,7 @@ const titles: Record<string, [string, string]> = {
   '/': ['Обзор системы', 'Состояние инфраструктуры и публикаций'],
   '/vulnerabilities': ['Уязвимости', 'Каноническая лента CVE и официальные оценки'],
   '/sources': ['Источники разведки', 'Официальные feeds, расписание и состояние сбора'],
+  '/moderation': ['Модерация', 'Проверка intelligence-уведомлений перед публикацией'],
   '/chats': ['Telegram-чаты', 'Whitelist получателей и история доставки'],
   '/audit': ['Журнал аудита', 'Неизменяемая история действий пользователей и системы'],
   '/settings': ['Настройки', 'Глобальные параметры платформы'],

@@ -94,3 +94,59 @@ async def test_webhook_reports_missing_bot_token(app):
         )
     assert response.status_code == 503
     assert response.json()["code"] == "TELEGRAM_NOT_CONFIGURED"
+
+
+def membership_update(status: str, chat_id: int = -100777, title: str = "Discovered chat"):
+    bot_user = {"id": 999, "is_bot": True, "first_name": "MailSec"}
+    return {
+        "update_id": 10,
+        "my_chat_member": {
+            "chat": {"id": chat_id, "type": "supergroup", "title": title},
+            "from": {"id": 123, "is_bot": False, "first_name": "Owner"},
+            "date": 1,
+            "old_chat_member": {"status": "left", "user": bot_user},
+            "new_chat_member": {
+                "status": status,
+                "user": bot_user,
+                **({"until_date": 0} if status == "kicked" else {}),
+            },
+        },
+    }
+
+
+async def test_bot_membership_discovers_disabled_chat(telegram_client, app):
+    from sqlalchemy import select
+
+    client, bot = telegram_client
+    for _ in range(2):
+        response = await client.post(
+            "/telegram/webhook",
+            json=membership_update("member"),
+            headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+        )
+        assert response.status_code == 200
+    assert bot.calls == []
+    async with app.state.sessionmaker() as db:
+        chats = list(
+            await db.scalars(select(TelegramChat).where(TelegramChat.telegram_chat_id == -100777))
+        )
+        assert len(chats) == 1
+        assert chats[0].title == "Discovered chat"
+        assert chats[0].enabled is False
+        assert chats[0].removed_at is None
+
+
+async def test_bot_removal_disables_allowed_chat(telegram_client, app):
+    from sqlalchemy import select
+
+    client, _ = telegram_client
+    response = await client.post(
+        "/telegram/webhook",
+        json=membership_update("kicked", chat_id=-100555, title="Allowed chat"),
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+    )
+    assert response.status_code == 200
+    async with app.state.sessionmaker() as db:
+        chat = await db.scalar(select(TelegramChat).where(TelegramChat.telegram_chat_id == -100555))
+        assert chat.enabled is False
+        assert chat.version == 2

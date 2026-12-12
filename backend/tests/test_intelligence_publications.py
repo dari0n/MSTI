@@ -1,0 +1,270 @@
+from datetime import timedelta
+from types import SimpleNamespace
+
+from sqlalchemy import func, select
+
+from app.connectors.builtin import NormalizedRecord
+from app.models.base import utcnow
+from app.models.intelligence import Source, Vulnerability
+from app.models.telegram import Publication, TelegramChat, TelegramChatSettings
+from app.services.intelligence import ingest_record
+from app.services.intelligence_publications import (
+    cvss_severity,
+    enqueue_vulnerability_notifications,
+)
+from app.services.publisher import deliver_publication
+
+
+class FakeBot:
+    def __init__(self):
+        self.calls = []
+
+    async def send_message(self, chat_id, text):
+        self.calls.append({"chat_id": chat_id, "text": text})
+        return SimpleNamespace(message_id=778)
+
+
+def _chat(
+    telegram_id: int,
+    title: str,
+    products: list[dict],
+    *,
+    enabled: bool = True,
+    severity: list[str] | None = None,
+    mode: str = "AUTOMATIC",
+    categories: list[str] | None = None,
+    blocked: bool = False,
+) -> TelegramChat:
+    chat = TelegramChat(
+        telegram_chat_id=telegram_id,
+        title=title,
+        enabled=enabled,
+        blocked_until=utcnow() + timedelta(hours=1) if blocked else None,
+    )
+    chat.settings = TelegramChatSettings(
+        severity_filter=severity or ["CRITICAL", "HIGH"],
+        vendor_product_filter=products,
+        publication_mode=mode,
+        category_filter=categories or [],
+    )
+    return chat
+
+
+async def _ingest(
+    db,
+    cve_id: str,
+    score: float | None,
+    products: list[dict],
+    *,
+    summary: str = "Synthetic fixture for delivery tests",
+) -> Vulnerability:
+    source = await db.scalar(select(Source).where(Source.type == "DELIVERY_TEST"))
+    if source is None:
+        source = Source(
+            name="Delivery fixture",
+            type="DELIVERY_TEST",
+            base_url="https://example.invalid",
+            enabled=False,
+        )
+        db.add(source)
+        await db.flush()
+    record = NormalizedRecord(
+        external_id=cve_id,
+        cve_id=cve_id,
+        title=f"Fixture {cve_id}",
+        summary=summary,
+        url=f"https://example.invalid/{cve_id}",
+        published_at=None,
+        modified_at=None,
+        raw={"fixture": cve_id, "summary": summary},
+        cvss_score=score,
+        cvss_version="3.1" if score is not None else None,
+        cvss_source="FIXTURE" if score is not None else None,
+        products=products,
+    )
+    await ingest_record(db, source, record)
+    return await db.scalar(select(Vulnerability).where(Vulnerability.normalization_key == cve_id))
+
+
+async def test_postfix_and_exchange_outbox_dedupe_and_fake_delivery(app):
+    async with app.state.sessionmaker() as db:
+        postfix = _chat(
+            -100201,
+            "Postfix alerts",
+            [{"vendor": "Postfix", "product": "Postfix"}],
+        )
+        exchange = _chat(
+            -100202,
+            "Exchange alerts",
+            [{"vendor": "Microsoft", "product": "Exchange Server"}],
+        )
+        db.add_all([postfix, exchange])
+        await db.flush()
+
+        await _ingest(
+            db,
+            "CVE-2099-0001",
+            9.8,
+            [
+                {
+                    "vendor": "Postfix",
+                    "product": "Postfix",
+                    "version_ranges": [
+                        {"version_scheme": "SEMVERS", "introduced": "3.8.0", "fixed": "3.8.1"}
+                    ],
+                }
+            ],
+        )
+        await _ingest(
+            db,
+            "CVE-2099-0002",
+            8.1,
+            [{"vendor": "Microsoft", "product": "Exchange Server"}],
+        )
+        await db.commit()
+
+        publications = list((await db.scalars(select(Publication))).all())
+        assert len(publications) == 2
+        by_chat = {item.chat_id: item for item in publications}
+        assert set(by_chat) == {postfix.id, exchange.id}
+        assert by_chat[postfix.id].payload["subject"] == "CVE-2099-0001"
+        assert "Postfix / Postfix" in by_chat[postfix.id].payload["text"]
+        assert "исправлено в 3.8.1" in by_chat[postfix.id].payload["text"]
+        assert by_chat[exchange.id].payload["subject"] == "CVE-2099-0002"
+        assert "Exchange Server" in by_chat[exchange.id].payload["text"]
+
+        # Re-ingesting identical source content must not create another alert.
+        await _ingest(
+            db,
+            "CVE-2099-0001",
+            9.8,
+            [{"vendor": "Postfix", "product": "Postfix"}],
+        )
+        await _ingest(
+            db,
+            "CVE-2099-0002",
+            8.1,
+            [{"vendor": "Microsoft", "product": "Exchange Server"}],
+        )
+        assert await db.scalar(select(func.count(Publication.id))) == 2
+
+        from app.services.chats import list_publications
+
+        api_items = await list_publications(db)
+        assert {item.subject for item in api_items} == {"CVE-2099-0001", "CVE-2099-0002"}
+
+        bot = FakeBot()
+        for publication in publications:
+            delivered = await deliver_publication(db, app.state.settings, publication.id, bot=bot)
+            assert delivered.status == "SENT"
+        assert {call["chat_id"] for call in bot.calls} == {-100201, -100202}
+
+
+async def test_automatic_delivery_safety_policy(app):
+    async with app.state.sessionmaker() as db:
+        chats = [
+            _chat(-100211, "Wrong severity", [], severity=["CRITICAL"]),
+            _chat(-100212, "Manual review", [], mode="APPROVAL_REQUIRED"),
+            _chat(-100213, "Disabled", [], enabled=False),
+            _chat(-100214, "Unknown category", [], categories=["RCE"]),
+            _chat(-100215, "Blocked", [], blocked=True),
+            _chat(-100216, "Allowed control", [], severity=["MEDIUM"]),
+        ]
+        db.add_all(chats)
+        await db.flush()
+        await _ingest(
+            db,
+            "CVE-2099-0010",
+            6.5,
+            [{"vendor": "Postfix", "product": "Postfix"}],
+        )
+        publications = list((await db.scalars(select(Publication))).all())
+        assert len(publications) == 1
+        assert publications[0].chat_id == chats[-1].id
+
+        # No official CVSS means no automatic severity decision.
+        await _ingest(db, "CVE-2099-0011", None, [])
+        assert await db.scalar(select(func.count(Publication.id))) == 1
+
+
+async def test_explicitly_unaffected_product_does_not_match_filter(app):
+    async with app.state.sessionmaker() as db:
+        filtered = _chat(
+            -100221,
+            "Red Hat only",
+            [{"vendor": "Red Hat", "product": "Red Hat Enterprise Linux 9"}],
+        )
+        unfiltered = _chat(-100222, "All products", [])
+        db.add_all([filtered, unfiltered])
+        vulnerability = await _ingest(
+            db,
+            "CVE-2099-0020",
+            9.1,
+            [
+                {
+                    "vendor": "Red Hat",
+                    "product": "Red Hat Enterprise Linux 9",
+                    "conditions": {"fix_state": "Not affected"},
+                    "version_ranges": [{"status": "UNAFFECTED", "all_versions": True}],
+                }
+            ],
+        )
+        publications = list((await db.scalars(select(Publication))).all())
+        assert [item.chat_id for item in publications] == [unfiltered.id]
+        assert vulnerability.cve is not None
+
+
+async def test_new_revision_has_new_delivery_key(app):
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-100231, "All products", [])
+        db.add(chat)
+        vulnerability = await _ingest(db, "CVE-2099-0030", 7.5, [])
+        assert len(await enqueue_vulnerability_notifications(db, vulnerability)) == 0
+        initial_version = vulnerability.version
+        vulnerability.version += 1
+        created = await enqueue_vulnerability_notifications(db, vulnerability)
+        assert len(created) == 1
+        assert created[0].delivery_key.endswith(f":{initial_version + 1}:VULNERABILITY_ALERT")
+        assert await enqueue_vulnerability_notifications(db, vulnerability) == []
+
+
+def test_cvss_severity_boundaries():
+    assert cvss_severity(None) is None
+    assert cvss_severity(0) == "INFORMATIONAL"
+    assert cvss_severity(0.1) == "LOW"
+    assert cvss_severity(4.0) == "MEDIUM"
+    assert cvss_severity(7.0) == "HIGH"
+    assert cvss_severity(9.0) == "CRITICAL"
+    assert cvss_severity(10.1) is None
+
+
+async def test_category_and_vendor_only_filters(app):
+    async with app.state.sessionmaker() as db:
+        vendor_only = _chat(
+            -100241,
+            "All Microsoft products",
+            [{"vendor": "Microsoft", "product": ""}],
+        )
+        matching_category = _chat(-100242, "RCE alerts", [], categories=["RCE"])
+        wrong_category = _chat(-100243, "SQL injection only", [], categories=["SQL_INJECTION"])
+        db.add_all([vendor_only, matching_category, wrong_category])
+        await db.flush()
+
+        vulnerability = await _ingest(
+            db,
+            "CVE-2099-0040",
+            9.8,
+            [
+                {"vendor": "Microsoft", "product": "Exchange Server"},
+                {"vendor": "Postfix", "product": "Postfix"},
+            ],
+            summary="Remote code execution in a messaging component",
+        )
+        assert vulnerability.categories == ["RCE"]
+        publications = list((await db.scalars(select(Publication))).all())
+        assert {item.chat_id for item in publications} == {vendor_only.id, matching_category.id}
+        vendor_publication = next(item for item in publications if item.chat_id == vendor_only.id)
+        assert vendor_publication.payload["categories"] == ["RCE"]
+        assert vendor_publication.payload["matched_products"] == [
+            {"vendor": "Microsoft", "product": "Exchange Server"}
+        ]

@@ -8,6 +8,15 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=1024)
+
+
+class RegistrationStatus(BaseModel):
+    enabled: bool
+
+
 class LoginResponse(BaseModel):
     mfa_required: bool
     mfa_setup_required: bool = False

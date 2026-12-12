@@ -13,7 +13,7 @@ from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.main import problem_response
 from app.models.auth import Role, TelegramUserLink, User
-from app.models.telegram import TelegramChat
+from app.models.telegram import TelegramChat, TelegramChatSettings
 from app.services.audit import add_audit
 
 HELP_TEXT = (
@@ -21,6 +21,55 @@ HELP_TEXT = (
     "Доступные команды: /start, /help, /status.\n"
     "Управление whitelist и публикациями выполняется через Web UI."
 )
+
+
+async def sync_chat_membership(db, chat_id: int, title: str | None, status: str) -> None:
+    chat = await db.scalar(select(TelegramChat).where(TelegramChat.telegram_chat_id == chat_id))
+    normalized_title = title or f"Telegram chat {chat_id}"
+    if status in {"member", "administrator"}:
+        if chat is not None:
+            return
+        chat = TelegramChat(
+            telegram_chat_id=chat_id,
+            title=normalized_title,
+            description="Discovered automatically when the bot was added",
+            enabled=False,
+        )
+        chat.settings = TelegramChatSettings()
+        db.add(chat)
+        await db.flush()
+        await add_audit(
+            db,
+            actor_user_id=None,
+            actor_type="TELEGRAM",
+            action="telegram.chat.discover",
+            target_type="telegram_chat",
+            target_id=str(chat.id),
+            after={"telegram_chat_id": chat_id, "title": normalized_title, "enabled": False},
+            reason="Bot added to chat",
+        )
+        await db.commit()
+        return
+    if (
+        status in {"left", "kicked"}
+        and chat is not None
+        and chat.removed_at is None
+        and chat.enabled
+    ):
+        chat.enabled = False
+        chat.version += 1
+        await add_audit(
+            db,
+            actor_user_id=None,
+            actor_type="TELEGRAM",
+            action="telegram.chat.auto_disable",
+            target_type="telegram_chat",
+            target_id=str(chat.id),
+            before={"enabled": True},
+            after={"enabled": False},
+            reason="Bot removed from chat",
+        )
+        await db.commit()
 
 
 def create_telegram_app(settings: Settings | None = None) -> FastAPI:
@@ -67,6 +116,16 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
                 503, "TELEGRAM_NOT_CONFIGURED", "Telegram is not configured", "Bot token is missing"
             )
         update = Update.model_validate(await request.json())
+        membership = update.my_chat_member
+        if membership is not None:
+            async with sessionmaker() as db:
+                await sync_chat_membership(
+                    db,
+                    membership.chat.id,
+                    membership.chat.title,
+                    membership.new_chat_member.status,
+                )
+            return {"ok": True}
         message = update.message
         if message is None or not message.text:
             return {"ok": True}

@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -89,6 +90,7 @@ class Vulnerability(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(500))
     canonical_summary: Mapped[str] = mapped_column(Text, default="")
     normalization_key: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    categories: Mapped[list[str]] = mapped_column(JSON, default=list)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
@@ -175,3 +177,40 @@ class AffectedProduct(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     cpe23: Mapped[str] = mapped_column(String(1000), default="", index=True)
     patch_status: Mapped[str] = mapped_column(String(30), default="UNKNOWN")
     applicability_conditions: Mapped[dict] = mapped_column(JSON, default=dict)
+    version_ranges: Mapped[list["AffectedVersionRange"]] = relationship(
+        back_populates="affected_product", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+
+class AffectedVersionRange(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "affected_version_ranges"
+    __table_args__ = (
+        UniqueConstraint(
+            "affected_product_id", "identity_hash", name="affected_version_range_identity"
+        ),
+        CheckConstraint(
+            "introduced IS NOT NULL OR fixed IS NOT NULL OR last_affected IS NOT NULL "
+            "OR start_including IS NOT NULL OR start_excluding IS NOT NULL "
+            "OR end_including IS NOT NULL OR end_excluding IS NOT NULL "
+            "OR all_versions = TRUE OR CAST(exact_versions AS TEXT) != '[]'",
+            name="affected_version_range_has_evidence",
+        ),
+    )
+
+    affected_product_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("affected_products.id", ondelete="CASCADE"), index=True
+    )
+    version_scheme: Mapped[str] = mapped_column(String(40), default="OPAQUE")
+    status: Mapped[str] = mapped_column(String(20), default="AFFECTED")
+    introduced: Mapped[str | None] = mapped_column(String(255))
+    fixed: Mapped[str | None] = mapped_column(String(255))
+    last_affected: Mapped[str | None] = mapped_column(String(255))
+    start_including: Mapped[str | None] = mapped_column(String(255))
+    start_excluding: Mapped[str | None] = mapped_column(String(255))
+    end_including: Mapped[str | None] = mapped_column(String(255))
+    end_excluding: Mapped[str | None] = mapped_column(String(255))
+    excluded_versions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    exact_versions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    all_versions: Mapped[bool] = mapped_column(Boolean, default=False)
+    identity_hash: Mapped[str] = mapped_column(String(64))
+    affected_product: Mapped[AffectedProduct] = relationship(back_populates="version_ranges")

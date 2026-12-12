@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     allowed_hosts: str = "localhost,127.0.0.1,backend"
     secure_cookies: bool = False
+    registration_enabled: bool = False
     session_ttl_hours: int = Field(default=8, ge=1, le=168)
     pre_mfa_session_ttl_minutes: int = Field(default=10, ge=2, le=60)
     telegram_bot_token: str | None = None

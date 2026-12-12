@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: MailSec Intelligence API
-  version: 2.0.0-slice.2
+  version: 2.0.0-slice.8.1
   description: |
-    REST API v1 MailSec Intelligence: целевой каталог дополнен фактическими контрактами реализованного Phase 1 и первого Phase 2 slice.
-    Для sources и vulnerabilities ниже описаны только реализованные операции; остальные разделы остаются проектными.
-    Все изменяющие browser-запросы дополнительно требуют X-CSRF-Token.
+    REST API v1 MailSec Intelligence: целевой каталог дополнен фактическими контрактами Phase 1, восьми Phase 2 vertical slices и self-registration.
+    Для sources и vulnerabilities ниже описаны фактические и проектные операции; остальные разделы остаются проектными.
+    Изменяющие browser-запросы, кроме публичных login/register, дополнительно требуют X-CSRF-Token.
     Секреты являются write-only и не присутствуют в response schemas.
 servers:
   - url: /api/v1
@@ -27,6 +27,55 @@ tags:
   - name: Settings
   - name: Operations
 paths:
+  /auth/registration:
+    get:
+      tags: [Auth]
+      operationId: getRegistrationStatus
+      security: []
+      responses:
+        '200':
+          description: Public registration availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      security: []
+      description: Creates a READ_ONLY user and starts mandatory TOTP enrollment when registration is enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, format: password, minLength: 12, maxLength: 1024}
+      responses:
+        '200':
+          description: Pre-MFA session created; QR enrollment is required
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mfa_required, mfa_setup_required, csrf_token]
+                properties:
+                  mfa_required: {type: boolean}
+                  mfa_setup_required: {type: boolean}
+                  csrf_token: {type: string}
+                  user:
+                    anyOf:
+                      - {$ref: '#/components/schemas/CurrentUser'}
+                      - {type: 'null'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /auth/login:
     post:
       tags: [Auth]
@@ -166,16 +215,25 @@ paths:
     get:
       tags: [Dashboard]
       operationId: getDashboardSummary
-      parameters:
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
-        - {name: timezone, in: query, schema: {type: string, example: Europe/Amsterdam}}
       responses:
         '200':
           description: Aggregated dashboard data
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DashboardSummary'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /affected-products:
+    get:
+      tags: [Vulnerabilities]
+      operationId: listAffectedProducts
+      responses:
+        '200':
+          description: Unique normalized vendor/product identities for chat filters
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/VendorProduct'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /vulnerabilities:
     get:
@@ -1351,6 +1409,58 @@ paths:
       responses:
         '204': {$ref: '#/components/responses/NoContent'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /sources/{id}/history:
+    get:
+      tags: [Sources]
+      operationId: listSourceHistory
+      description: Read-only fetch history ordered by started_at descending; requires source:read.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: status, in: query, schema: {type: string, enum: [RUNNING, SUCCEEDED, FAILED]}}
+      responses:
+        '200':
+          description: Offset-paginated source fetch history
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceFetchPage'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /sources/{id}/items:
+    get:
+      tags: [Sources]
+      operationId: listSourceItems
+      description: Read-only collected items ordered by fetched_at descending. q searches external ID, canonical URL and text.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: q, in: query, schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: Offset-paginated item summaries without raw payloads
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceItemPage'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /sources/{id}/items/{item_id}:
+    get:
+      tags: [Sources]
+      operationId: getSourceItem
+      description: Full text and untrusted raw JSON. An item belonging to another source returns 404.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: item_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Source item detail
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceItemDetail'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /sources/{id}/sync:
     post:
       tags: [Sources]
@@ -1368,12 +1478,30 @@ paths:
     get:
       tags: [Moderation]
       operationId: listModerationQueue
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [PENDING, APPROVED, REJECTED], default: PENDING}
+        - name: q
+          in: query
+          schema: {type: string, maxLength: 200}
+        - {$ref: '#/components/parameters/Limit'}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
       responses:
         '200':
-          description: Moderation queue
+          description: Moderation queue page ordered by creation time descending
           content:
             application/json:
-              schema: {type: array, items: {$ref: '#/components/schemas/ModerationItem'}}
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Page'}
+                  - type: object
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/ModerationItem'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /moderation/{id}:
     get:
       tags: [Moderation]
@@ -1381,54 +1509,52 @@ paths:
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
         '200':
-          description: Moderation details
+          description: Moderation material and append-only history
+          headers:
+            ETag: {schema: {type: string}, description: Current moderation resource version}
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/ModerationItem'}
+              schema: {$ref: '#/components/schemas/ModerationDetail'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /moderation/{id}/approve:
     post:
       tags: [Moderation]
       operationId: approveModerationItem
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      description: Rechecks current chat policy and filters, then creates a durable outbox publication. CSRF and moderation:approve are required.
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
       requestBody: {$ref: '#/components/requestBodies/ActionReason'}
       responses:
         '200':
-          description: Approved item
+          description: Approved item with publication_id
+          headers:
+            ETag: {schema: {type: string}, description: Incremented moderation resource version}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ModerationItem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /moderation/{id}/reject:
     post:
       tags: [Moderation]
       operationId: rejectModerationItem
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      description: Rejects the material without creating a publication. CSRF and moderation:approve are required.
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/IfMatch'}]
       requestBody: {$ref: '#/components/requestBodies/ActionReason'}
       responses:
         '200':
-          description: Rejected item
+          description: Rejected item without publication_id
+          headers:
+            ETag: {schema: {type: string}, description: Incremented moderation resource version}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ModerationItem'}
-  /moderation/{id}/assign:
-    post:
-      tags: [Moderation]
-      operationId: assignModerationItem
-      parameters: [{$ref: '#/components/parameters/Id'}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [assignee_user_id]
-              properties:
-                assignee_user_id: {type: string, format: uuid}
-      responses:
-        '200':
-          description: Assigned item
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ModerationItem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /audit:
     get:
       tags: [Audit]
@@ -1651,8 +1777,8 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {}}
-        next_cursor: {type: string}
-        total: {type: integer, minimum: 0}
+        next_cursor: {type: [string, 'null']}
+        total: {type: [integer, 'null'], minimum: 0}
     Priority:
       type: string
       enum: [CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL]
@@ -1711,22 +1837,19 @@ components:
         error: {type: string}
     DashboardSummary:
       type: object
+      required: [total_chats, enabled_chats, publications_sent, publications_failed, publications_pending, moderation_pending, phase, intelligence_status]
       properties:
-        total_vulnerabilities: {type: integer, minimum: 0}
-        new_cve_24h: {type: integer, minimum: 0}
-        severity_counts:
-          type: object
-          additionalProperties: {type: integer, minimum: 0}
-        confirmed_exploitations: {type: integer, minimum: 0}
-        new_kev_records: {type: integer, minimum: 0}
-        affected_assets: {type: integer, minimum: 0}
-        open_events: {type: integer, minimum: 0}
-        source_health:
-          type: object
-          additionalProperties: {type: integer, minimum: 0}
+        total_chats: {type: integer, minimum: 0}
+        enabled_chats: {type: integer, minimum: 0}
+        publications_sent: {type: integer, minimum: 0}
+        publications_failed: {type: integer, minimum: 0}
+        publications_pending: {type: integer, minimum: 0}
+        moderation_pending: {type: integer, minimum: 0, description: Moderation items currently awaiting a decision}
+        phase: {type: string}
+        intelligence_status: {type: string}
     VulnerabilitySummary:
       type: object
-      required: [id, record_type, cve_id, advisory_id, title, canonical_summary, cvss_score, cvss_version, cvss_vector, cve_status, cwe_ids, published_at, last_modified_at, first_seen_at, last_seen_at, sources]
+      required: [id, record_type, cve_id, advisory_id, title, canonical_summary, cvss_score, cvss_version, cvss_vector, cve_status, cwe_ids, categories, published_at, last_modified_at, first_seen_at, last_seen_at, sources]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         record_type: {type: string, enum: [CVE, ADVISORY]}
@@ -1739,6 +1862,10 @@ components:
         cvss_vector: {type: [string, 'null']}
         cve_status: {type: [string, 'null']}
         cwe_ids: {type: array, items: {type: string}}
+        categories:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [RCE, CODE_INJECTION, COMMAND_INJECTION, SQL_INJECTION, XSS, CSRF, SSRF, PATH_TRAVERSAL, AUTHENTICATION_BYPASS, AUTHORIZATION_BYPASS, PRIVILEGE_ESCALATION, DESERIALIZATION, XXE, MEMORY_CORRUPTION, DENIAL_OF_SERVICE, INFORMATION_DISCLOSURE, OPEN_REDIRECT, CRYPTOGRAPHY]}
         published_at: {type: [string, 'null'], format: date-time}
         last_modified_at: {type: [string, 'null'], format: date-time}
         first_seen_at: {type: string, format: date-time}
@@ -1756,7 +1883,7 @@ components:
             snapshots_count: {type: integer, minimum: 0}
     AffectedProduct:
       type: object
-      required: [vendor, product, cpe23, patch_status, conditions]
+      required: [vendor, product, cpe23, patch_status, conditions, version_ranges]
       properties:
         vendor: {type: string}
         product: {type: string}
@@ -1765,7 +1892,33 @@ components:
         conditions:
           type: object
           additionalProperties: true
-          description: Source-provided CPE match conditions or OSV ranges/versions; not evaluated asset matches
+          description: Original source conditions; not evaluated asset matches
+        version_ranges:
+          type: array
+          items: {$ref: '#/components/schemas/AffectedVersionRange'}
+    AffectedVersionRange:
+      type: object
+      required: [id, version_scheme, status, excluded_versions, exact_versions, all_versions]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        version_scheme: {type: string, description: SEMVER, PEP440 or OPAQUE for unsupported vendor schemes}
+        status: {type: string, enum: [AFFECTED, UNAFFECTED]}
+        introduced: {type: [string, 'null']}
+        fixed: {type: [string, 'null']}
+        last_affected: {type: [string, 'null']}
+        start_including: {type: [string, 'null']}
+        start_excluding: {type: [string, 'null']}
+        end_including: {type: [string, 'null']}
+        end_excluding: {type: [string, 'null']}
+        excluded_versions: {type: array, items: {type: string}}
+        exact_versions: {type: array, items: {type: string}}
+        all_versions: {type: boolean, default: false}
+    VendorProduct:
+      type: object
+      required: [vendor, product]
+      properties:
+        vendor: {type: string, maxLength: 255, description: Empty vendor matches the product name at any vendor}
+        product: {type: string, maxLength: 255, description: Empty product matches every product of the specified vendor; vendor and product cannot both be empty}
     AssetInput:
       type: object
       required: [vendor, product, version, environment, criticality, status]
@@ -1930,7 +2083,18 @@ components:
       properties:
         language: {type: string, default: ru}
         severity: {type: array, items: {$ref: '#/components/schemas/Priority'}, uniqueItems: true}
-        categories: {type: array, items: {type: string}}
+        categories:
+          type: array
+          uniqueItems: true
+          default: []
+          items: {type: string, enum: [RCE, CODE_INJECTION, COMMAND_INJECTION, SQL_INJECTION, XSS, CSRF, SSRF, PATH_TRAVERSAL, AUTHENTICATION_BYPASS, AUTHORIZATION_BYPASS, PRIVILEGE_ESCALATION, DESERIALIZATION, XXE, MEMORY_CORRUPTION, DENIAL_OF_SERVICE, INFORMATION_DISCLOSURE, OPEN_REDIRECT, CRYPTOGRAPHY]}
+          description: Empty list means all categories; otherwise at least one category intersection is required
+        vendor_products:
+          type: array
+          uniqueItems: true
+          default: []
+          items: {$ref: '#/components/schemas/VendorProduct'}
+          description: Empty list means all products; rules support exact pairs, product-only and vendor-only matching
         asset_relevance: {type: array, items: {$ref: '#/components/schemas/RelevanceStatus'}}
         exploit_intelligence:
           type: object
@@ -1960,18 +2124,22 @@ components:
         resource_version: {type: integer, minimum: 1}
     Publication:
       type: object
-      required: [id, chat_id, delivery_key, status, attempt_count]
+      required: [id, chat_id, delivery_key, kind, status, publication_reason, telegram_message_id, attempt_count, next_attempt_at, sent_at, last_error, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         chat_id: {$ref: '#/components/schemas/Uuid'}
-        news_item_id: {$ref: '#/components/schemas/Uuid'}
-        weekly_report_id: {$ref: '#/components/schemas/Uuid'}
         delivery_key: {type: string}
+        kind: {type: string, enum: [TEST_MESSAGE, VULNERABILITY_ALERT]}
+        subject: {type: [string, 'null'], description: CVE or advisory identifier from the intelligence payload}
         status: {type: string, enum: [PENDING, APPROVED, SENDING, SENT, BLOCKED, RETRY_SCHEDULED, FAILED, UNKNOWN, CANCELLED]}
+        publication_reason: {type: string}
         attempt_count: {type: integer, minimum: 0}
-        telegram_message_id: {type: integer, format: int64}
-        next_attempt_at: {type: string, format: date-time}
-        sent_at: {type: string, format: date-time}
+        telegram_message_id: {type: [integer, 'null'], format: int64}
+        next_attempt_at: {type: [string, 'null'], format: date-time}
+        sent_at: {type: [string, 'null'], format: date-time}
+        last_error: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     Agent:
       type: object
       required: [id, code, enabled]
@@ -2074,38 +2242,103 @@ components:
         error: {type: [string, 'null']}
     SourceItem:
       type: object
-      required: [id, source_id, canonical_url, content_hash, fetched_at]
+      required: [id, source_id, external_id, canonical_url, content_hash, language, source_published_at, source_modified_at, fetched_at, content_preview, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         source_id: {$ref: '#/components/schemas/Uuid'}
         external_id: {type: string}
-        canonical_url: {type: string, format: uri}
+        canonical_url: {type: [string, 'null'], format: uri}
         content_hash: {type: string}
-        source_published_at: {type: string, format: date-time}
+        language: {type: string}
+        source_published_at: {type: [string, 'null'], format: date-time}
+        source_modified_at: {type: [string, 'null'], format: date-time}
         fetched_at: {type: string, format: date-time}
+        content_preview: {type: string, maxLength: 500}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SourceItemDetail:
+      allOf:
+        - {$ref: '#/components/schemas/SourceItem'}
+        - type: object
+          required: [content_text, raw_payload]
+          properties:
+            content_text: {type: string}
+            raw_payload:
+              type: object
+              additionalProperties: true
+              description: Untrusted source data; clients must render it as text, never execute it
+    SourceItemPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SourceItem'}}
+        total: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        offset: {type: integer, minimum: 0}
     SourceFetch:
       type: object
-      required: [id, source_id, status, started_at]
+      required: [id, source_id, status, http_status, items_received, items_created, items_updated, duration_ms, error, started_at, finished_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         source_id: {$ref: '#/components/schemas/Uuid'}
-        status: {type: string}
-        http_status: {type: integer}
-        items_found: {type: integer, minimum: 0}
+        status: {type: string, enum: [RUNNING, SUCCEEDED, FAILED]}
+        http_status: {type: [integer, 'null']}
+        items_received: {type: integer, minimum: 0}
+        items_created: {type: integer, minimum: 0}
+        items_updated: {type: integer, minimum: 0}
+        duration_ms: {type: integer, minimum: 0}
         started_at: {type: string, format: date-time}
-        finished_at: {type: string, format: date-time}
-        error: {type: string}
+        finished_at: {type: [string, 'null'], format: date-time}
+        error: {type: [string, 'null']}
+    SourceFetchPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SourceFetch'}}
+        total: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        offset: {type: integer, minimum: 0}
     ModerationItem:
       type: object
-      required: [id, target_type, target_id, status]
+      required: [id, chat_id, chat_title, telegram_chat_id, vulnerability_id, vulnerability_revision, kind, subject, title, severity, reason_code, matched_products, text, status, resource_version, decided_by_user_id, decision_reason, decided_at, publication_id, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        target_type: {type: string, enum: [NEWS, WEEKLY_REPORT, CORRELATION, ANALYSIS]}
-        target_id: {$ref: '#/components/schemas/Uuid'}
-        status: {type: string, enum: [PENDING, ASSIGNED, APPROVED, REJECTED, CANCELLED]}
-        qa_errors: {type: array, items: {type: string}}
-        assignee_user_id: {$ref: '#/components/schemas/Uuid'}
+        chat_id: {$ref: '#/components/schemas/Uuid'}
+        chat_title: {type: string}
+        telegram_chat_id: {type: integer, format: int64}
+        vulnerability_id: {$ref: '#/components/schemas/Uuid'}
+        vulnerability_revision: {type: integer, minimum: 1}
+        kind: {type: string, enum: [VULNERABILITY_ALERT]}
+        subject: {type: string}
+        title: {type: string}
+        severity: {type: [string, 'null'], enum: [CRITICAL, HIGH, MEDIUM, LOW, null]}
+        reason_code: {type: string, enum: [APPROVAL_REQUIRED, MISSING_CVSS, INVALID_CVSS]}
+        matched_products: {type: array, items: {$ref: '#/components/schemas/VendorProduct'}}
+        text: {type: string, description: Exact Telegram text presented for review}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED]}
+        resource_version: {type: integer, minimum: 1}
+        decided_by_user_id: {type: [string, 'null'], format: uuid}
+        decision_reason: {type: [string, 'null']}
+        decided_at: {type: [string, 'null'], format: date-time}
+        publication_id: {type: [string, 'null'], format: uuid}
         created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ModerationHistoryEntry:
+      type: object
+      required: [id, action, actor_user_id, reason, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        action: {type: string, enum: [SUBMITTED, APPROVE, REJECT]}
+        actor_user_id: {type: [string, 'null'], format: uuid}
+        reason: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+    ModerationDetail:
+      allOf:
+        - {$ref: '#/components/schemas/ModerationItem'}
+        - type: object
+          required: [history]
+          properties:
+            history: {type: array, items: {$ref: '#/components/schemas/ModerationHistoryEntry'}}
     AuditEntry:
       type: object
       required: [id, actor_type, action, target_type, target_id, created_at]

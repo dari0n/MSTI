@@ -1,6 +1,6 @@
 # MailSec Intelligence
 
-Платформа управления security intelligence и Telegram-публикациями. Сейчас реализованы **Phase 1 — Core Infrastructure** и три проверяемых vertical slice **Phase 2 — Intelligence Sources**: реальные CISA KEV, NVD, OSV, CVE.org, GitHub Security Advisories, generic RSS/Atom и Red Hat Security Data API, нормализация CVE/advisories и Web UI ленты. Остальные аналитические этапы Phase 2 ещё не реализованы и не имитируются.
+Платформа управления security intelligence и Telegram-публикациями. Сейчас реализованы **Phase 1 — Core Infrastructure** и восемь проверяемых vertical slices **Phase 2 — Intelligence Sources**: реальные CISA KEV, NVD, OSV, CVE.org, GitHub Security Advisories, generic RSS/Atom и Red Hat Security Data API, нормализация CVE/advisories, Web UI ленты, диапазоны версий, детерминированные vulnerability alerts, moderation queue, category/vendor filters и source history/items. Остальные аналитические этапы Phase 2 ещё не реализованы и не имитируются.
 
 ## Возможности Phase 1
 
@@ -8,7 +8,8 @@
 - Argon2id, серверные сессии, HttpOnly/Secure/SameSite cookies и CSRF.
 - Обязательная TOTP MFA для администратора, QR-привязка при первом входе, одноразовые recovery codes и аудируемый сброс второго фактора.
 - Permission-based RBAC; bootstrap первого администратора через CLI.
-- Telegram whitelist: чаты отключены по умолчанию, явные enable/disable, блокировка и soft delete.
+- Опциональная самостоятельная регистрация с ролью `READ_ONLY`, минимальным набором read permissions и обязательной TOTP-привязкой. По умолчанию выключена через `MAILSEC_REGISTRATION_ENABLED=false`.
+- Telegram whitelist: событие `my_chat_member` автоматически добавляет чат выключенным после добавления бота; удаление бота отключает чат. Явные enable/disable, блокировка и soft delete сохраняются.
 - Optimistic locking через `If-Match` и версии ресурсов.
 - Durable publication outbox, уникальный delivery key, идемпотентные тестовые сообщения, retry states и история попыток.
 - Повторная проверка kill switch, whitelist и блокировок непосредственно перед Telegram API.
@@ -30,9 +31,17 @@
 - Source items с content hash, fetch history, health/checkpoints и snapshots изменений. Новый connector checkpoint сохраняется только после успешного ingestion всего набора.
 - Канонические CVE объединяются по идентификатору между источниками; GHSA и feed entry без CVE сохраняются как `ADVISORY`. CVSS/CWE/CPE, affected packages, version conditions и patch status сохраняются без искусственного заполнения отсутствующих оценок. Red Hat/RSS не перезаписывают CVSS другого authoritative источника.
 - Celery Beat проверяет расписание каждые 30 секунд; зависший `RUNNING` становится доступным для повторного запуска через 10 минут.
-- Web UI **Источники** и **Уязвимости**: health, ошибки, item counts, настройки feed/CVE IDs, поиск, offset pagination, карточки CVE/advisories и ссылки на официальные записи.
+- Web UI **Источники** и **Уязвимости**: health, ошибки, item counts, настройки feed/CVE IDs, поиск, offset pagination, карточки CVE/advisories и ссылки на официальные записи. Для каждого источника доступны записи и история запусков: поиск по ID/URL/тексту, фильтр статуса, HTTP code, счётчики изменений, длительность, полный текст и raw JSON по явному открытию.
 
-Структурированные version ranges, остальные vendor/threat/protocol intelligence и полный источниковый history/items API относятся к следующим срезам Phase 2. Условия версий пока сохраняются в `affected_products.applicability_conditions`, без отдельной таблицы version ranges и asset matching. Массовая автоматическая синхронизация всего CVE List через CVE.org также относится к отдельному credential-backed срезу.
+Добавлены отдельные `affected_version_ranges`: явные границы OSV/CVE JSON 5/NVD, строго разобранные выражения GitHub и Red Hat fixed/Not affected evidence сохраняются без дубликатов и отображаются в карточке уязвимости. Comparator `version-ranges-v1` поддерживает SemVer, PEP 440, exact/opaque versions, excluded versions, fixed patches и осторожные `DIRECT_MATCH`/`POTENTIAL_MATCH`/`NOT_AFFECTED`/`UNKNOWN`. Полный Asset Matching с инвентарём относится к Phase 4.
+
+В настройках Telegram-чата vulnerability alerts можно ограничить категориями и правилами `vendor/product`. Поддерживаются точная пара, только Product любого вендора и только Vendor для всех его продуктов. Пустые списки означают отсутствие ограничений; тестовые сообщения не фильтруются. Категории уязвимости определяются детерминированно по CWE и явным терминам источника, сохраняются в БД и возвращаются API. При новом или изменённом ingestion для enabled, не удалённых и не заблокированных чатов в режиме `AUTOMATIC` с валидным официальным CVSS создаются `VULNERABILITY_ALERT` в durable outbox с учётом severity, категорий и продуктового фильтра. Для режима `APPROVAL_REQUIRED` такая запись поступает в moderation queue; запись без официального CVSS также поступает на модерацию с причиной `MISSING_CVSS`, но никогда не отправляется автоматически.
+
+Web UI **Модерация** показывает точный текст, совпавшие продукты и append-only историю. Approve с обязательной причиной и `If-Match` повторно проверяет kill switch, whitelist, блокировку и текущие category/vendor/product фильтры, затем создаёт обычную outbox-запись; reject не создаёт публикацию. Решения защищены RBAC/CSRF и сохраняются в аудите. Стабильный ключ дедупликации включает chat, vulnerability, revision и kind: повтор неизменённого источника не дублирует ни outbox, ни moderation item, а новая revision обрабатывается отдельно. Publisher повторно проверяет whitelist и kill switch перед Telegram API. Текст формируется детерминированно из фактов источника без AI.
+
+Asset/exploit matching и `publication_frequency_seconds` в этом срезе не применяются. Это рабочий outbox/moderation slice, но не полный intelligence pipeline из ТЗ.
+
+Остальные vendor/threat/protocol intelligence относятся к следующим срезам Phase 2. Отдельные source test/enable/disable endpoints и перевод ручного sync в durable async Operation ещё не реализованы. Массовая автоматическая синхронизация всего CVE List через CVE.org также относится к отдельному credential-backed срезу.
 
 ## Быстрый запуск в Docker
 
@@ -46,7 +55,7 @@
 
    В Windows PowerShell: `Copy-Item .env.example .env`.
 
-2. Замените все `replace-with-*` в `.env` на случайные значения. Для локальной разработки `MAILSEC_SECURE_COOKIES=false`; при HTTPS в production установите `true`.
+2. Замените все `replace-with-*` в `.env` на случайные значения. Для локальной разработки `MAILSEC_SECURE_COOKIES=false`; при HTTPS в production установите `true`. Самостоятельная регистрация выключена по умолчанию; при необходимости задайте `MAILSEC_REGISTRATION_ENABLED=true`. Новые пользователи получают только `READ_ONLY` и обязаны привязать TOTP.
 
 3. Соберите и запустите сервисы:
 
@@ -196,4 +205,4 @@ docker compose restart backend worker publisher scheduler telegram-bot
 - Токены не сохраняются в payload, audit или ошибках; ошибки Telegram проходят redaction.
 - История audit доступна только пользователям с `audit:read`.
 
-Подробные проектные решения и контракты находятся в `docs/architecture.md`, `docs/database.md`, `docs/api.md`, `docs/openapi.yaml` и `docs/implementation-plan.md`.
+Подробные проектные решения и контракты находятся в `docs/architecture.md`, `docs/database.md`, `docs/api.md`, `docs/openapi.yaml` и `docs/implementation-plan.md`. История фактически реализованных возможностей, миграций и проверок — в `CHANGELOG.md`.

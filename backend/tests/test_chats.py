@@ -112,3 +112,54 @@ async def test_global_kill_switch_blocks_enqueue(client, admin_auth):
     )
     assert response.status_code == 503
     assert response.json()["code"] == "PUBLISHING_DISABLED"
+
+
+async def test_chat_vendor_product_filter_round_trip_and_validation(client, admin_auth):
+    chat = await _create_chat(client, admin_auth)
+    assert chat["settings"]["vendor_products"] == []
+    settings = {
+        **chat["settings"],
+        "categories": ["RCE", "RCE"],
+        "vendor_products": [
+            {"vendor": "Postfix", "product": "Postfix"},
+            {"vendor": "postfix", "product": "postfix"},
+        ],
+    }
+
+    response = await client.patch(
+        f"/api/v1/telegram/chats/{chat['id']}",
+        json={"settings": settings},
+        headers={**admin_auth, "If-Match": '"1"'},
+    )
+    assert response.status_code == 200
+    assert response.json()["settings"]["categories"] == ["RCE"]
+    assert response.json()["settings"]["vendor_products"] == [
+        {"vendor": "postfix", "product": "postfix"}
+    ]
+
+    settings["vendor_products"] = [{"vendor": " ", "product": " "}]
+    response = await client.patch(
+        f"/api/v1/telegram/chats/{chat['id']}",
+        json={"settings": settings},
+        headers={**admin_auth, "If-Match": '"2"'},
+    )
+    assert response.status_code == 422
+
+    settings["vendor_products"] = [{"vendor": "Microsoft", "product": ""}]
+    response = await client.patch(
+        f"/api/v1/telegram/chats/{chat['id']}",
+        json={"settings": settings},
+        headers={**admin_auth, "If-Match": '"2"'},
+    )
+    assert response.status_code == 200
+    assert response.json()["settings"]["vendor_products"] == [
+        {"vendor": "Microsoft", "product": ""}
+    ]
+
+    settings["categories"] = ["NOT_A_CATEGORY"]
+    response = await client.patch(
+        f"/api/v1/telegram/chats/{chat['id']}",
+        json={"settings": settings},
+        headers={**admin_auth, "If-Match": '"3"'},
+    )
+    assert response.status_code == 422

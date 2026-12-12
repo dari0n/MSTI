@@ -8,9 +8,13 @@
 
 ### Текущий статус реализации
 
-Phase 1 реализована. Дополнительно работают три vertical slice Phase 2: `connectors/builtin.py` получает реальные CISA KEV, NVD CVE API 2.0, OSV, CVE.org public single-record API, GitHub Global Security Advisories REST API, generic RSS/Atom и Red Hat Security Data API, а `services/intelligence.py` сохраняет source items, health/history, канонические CVE/advisories, affected products и snapshots. Celery Beat каждые 30 секунд ставит dispatch-задачу; worker последовательно обрабатывает due sources. Повторный content hash не создаёт snapshot, изменение hash создаёт новую версию наблюдения, а одинаковый CVE из разных источников связывается с одной canonical vulnerability. GHSA и feed entry без CVE сохраняются как `ADVISORY` с отдельным normalization key.
+Phase 1 реализована. Дополнительно работают восемь vertical slices Phase 2: `connectors/builtin.py` получает реальные CISA KEV, NVD CVE API 2.0, OSV, CVE.org public single-record API, GitHub Global Security Advisories REST API, generic RSS/Atom и Red Hat Security Data API, а `services/intelligence.py` сохраняет source items, health/history, канонические CVE/advisories, категории, affected products/ranges и snapshots. Read-only history/items API использует `source:read`, offset pagination, детерминированную сортировку и обязательный source scope для item detail. Web UI показывает записи и запуски; raw payload выводится только как недоверенный текст. Celery Beat каждые 30 секунд ставит dispatch-задачу; worker последовательно обрабатывает due sources. Повторный content hash не создаёт snapshot или notification, изменение hash создаёт новую версию наблюдения, а одинаковый CVE из разных источников связывается с одной canonical vulnerability. GHSA и feed entry без CVE сохраняются как `ADVISORY` с отдельным normalization key.
 
-Это ещё не полный pipeline из раздела 8: smart correlation, AI, asset matching, moderation intelligence-материалов и автоматические новостные публикации не реализованы. CVE.org использует публичный `GET /api/cve/{id}` для явно заданных CVE; массовый `/cve` требует Bulk Download credentials и не используется. GitHub получает глобальные advisories с фильтром по дате изменения, курсорной пагинацией и ограничением страниц за запуск. RSS/Atom разрешает только HTTPS на порту 443, exact host allowlist и публичные IP/DNS resolutions; redirects запрещены, размер ответа ограничен 5 MB. Conditional requests используют ETag/Last-Modified, а одна entry с несколькими CVE создаёт отдельные наблюдения. Vendor framework реализует explicit-CVE pipeline; Red Hat endpoint фиксирован на официальном домене. Connector checkpoint сохраняется только после успешной записи всего полученного набора; при ошибке ingestion прежний checkpoint остаётся. В текущем срезе ручной `/sources/{id}/sync` выполняет внешний fetch синхронно в API request и возвращает `SyncResult`; планировочный сбор выполняется worker. Перенос ручного sync в durable async operation относится к дальнейшей работе.
+`services/categories.py` выполняет детерминированную многозначную классификацию по явным CWE и устойчивым терминам заголовка/описания. Категории сохраняются в `vulnerabilities.categories`, возвращаются API и вычисляются из текущих CWE/текста для записей, созданных до миграции. `services/intelligence_publications.py` детерминированно создаёт `VULNERABILITY_ALERT` в durable outbox или moderation queue в транзакции ingestion. Применяются enabled/whitelist/block/mode, официальный CVSS и severity, category intersection и vendor/product/vendor-only filters; ключ дедупликации включает chat, vulnerability, revision и kind. `AUTOMATIC` с валидным CVSS создаёт outbox, `APPROVAL_REQUIRED` — moderation item, а отсутствие CVSS приводит к moderation item `MISSING_CVSS` без автоматической отправки. Текст формируется из фактов источника без AI.
+
+`services/moderation.py` реализует review с RBAC, CSRF, причиной и optimistic locking. Approve повторно проверяет whitelist/kill switch/block и актуальные category/vendor/product фильтры чата, создаёт обычный durable outbox и append-only history/audit; reject создаёт только решение, history и audit. Publisher по-прежнему повторно проверяет kill switch и whitelist непосредственно перед Telegram API.
+
+Это ещё не полный pipeline из раздела 8: smart correlation, AI editor и asset/exploit matching не реализованы. `publication_frequency_seconds` не применяется. CVE.org использует публичный `GET /api/cve/{id}` для явно заданных CVE; массовый `/cve` требует Bulk Download credentials и не используется. GitHub получает глобальные advisories с фильтром по дате изменения, курсорной пагинацией и ограничением страниц за запуск. RSS/Atom разрешает только HTTPS на порту 443, exact host allowlist и публичные IP/DNS resolutions; redirects запрещены, размер ответа ограничен 5 MB. Conditional requests используют ETag/Last-Modified, а одна entry с несколькими CVE создаёт отдельные наблюдения. Vendor framework реализует explicit-CVE pipeline; Red Hat endpoint фиксирован на официальном домене. Connector checkpoint сохраняется только после успешной записи всего полученного набора; при ошибке ingestion прежний checkpoint остаётся. В текущем срезе ручной `/sources/{id}/sync` выполняет внешний fetch синхронно в API request и возвращает `SyncResult`; планировочный сбор выполняется worker. Перенос ручного sync в durable async operation относится к дальнейшей работе.
 
 ## 2. Архитектурные цели
 
@@ -267,6 +271,8 @@ flowchart TD
 
 Фильтры чата не могут расширять права за пределы whitelist.
 
+Текущий Phase 2 slice применяет per-chat `category_filter` и `vendor_product_filter` при создании `VULNERABILITY_ALERT`. Пустые фильтры означают все категории и продукты; тестовые сообщения проверяют только whitelist/enable/kill switch и не проходят эти фильтры. Severity вычисляется только из официального CVSS. `AUTOMATIC` с валидным CVSS создаёт outbox; `APPROVAL_REQUIRED` и отсутствие CVSS создают moderation item. Approve повторно применяет актуальные фильтры перед outbox, reject не создаёт publication. Asset Relevance, Exploit Intelligence и `publication_frequency_seconds` в этом срезе не применяются; их включение остаётся обязательным для полного pipeline.
+
 ### 9.2. Правила отправки
 
 1. Создать outbox-запись в одной транзакции с решением о публикации.
@@ -291,8 +297,9 @@ flowchart TD
 ### 10.1. Web/API
 
 - Аутентификация через secure, HttpOnly, SameSite session cookie; session хранится server-side с rotation и expiration.
-- Пароли — Argon2id; MFA для администраторов — TOTP с одноразовыми recovery codes.
-- Все mutating browser requests требуют CSRF token.
+- Пароли — Argon2id; MFA для администраторов и новых зарегистрированных пользователей — TOTP с одноразовыми recovery codes.
+- Самостоятельная регистрация по умолчанию выключена (`MAILSEC_REGISTRATION_ENABLED=false`). При включении создаётся только роль `READ_ONLY`; регистрация записывается в audit без пароля и сессионных секретов.
+- Все mutating browser requests требуют CSRF token, кроме явно публичных login/register; последующие MFA mutations защищены CSRF partial session.
 - RBAC deny-by-default; permissions проверяются на каждом endpoint и на уровне сервиса.
 - Pydantic validation, SQLAlchemy bound parameters, output encoding в React.
 - Security headers: CSP, HSTS, `X-Content-Type-Options`, restrictive `Referrer-Policy`, frame protection.
@@ -319,7 +326,7 @@ flowchart TD
 
 - Webhook принимается только с корректным `X-Telegram-Bot-Api-Secret-Token`.
 - `chat_id` берётся из проверенного Telegram update, а не из произвольного пользовательского ввода для авторизации.
-- Добавление бота в группу не активирует чат.
+- Добавление бота в группу создаёт по `my_chat_member` выключенный чат с настройками по умолчанию, но не активирует его. Повторное событие идемпотентно; удаление бота автоматически отключает разрешённый чат.
 - Telegram-команды проверяют chat whitelist и роль Telegram user отдельно.
 - Отключение/удаление чата действует для следующей попытки отправки без ожидания перезапуска.
 

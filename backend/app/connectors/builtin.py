@@ -12,6 +12,12 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import feedparser
 import httpx
 
+from app.services.version_ranges import (
+    cve_version_ranges,
+    github_version_range,
+    osv_version_ranges,
+)
+
 CVE_ID_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 CVE_ID_SEARCH_PATTERN = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 DEFAULT_RSS_URL = "https://security.access.redhat.com/data/meta/v1/rhsa.rss"
@@ -249,6 +255,34 @@ class NVDConnector:
         for configuration in cve.get("configurations", []):
             for node in configuration.get("nodes", []):
                 for match in node.get("cpeMatch", []):
+                    version_range = {
+                        "version_scheme": "OPAQUE",
+                        "status": "AFFECTED" if match.get("vulnerable", True) else "UNAFFECTED",
+                        "start_including": match.get("versionStartIncluding"),
+                        "start_excluding": match.get("versionStartExcluding"),
+                        "end_including": match.get("versionEndIncluding"),
+                        "end_excluding": match.get("versionEndExcluding"),
+                    }
+                    criteria = str(match.get("criteria") or "")
+                    criteria_parts = criteria.split(":")
+                    cpe_version = criteria_parts[5] if len(criteria_parts) > 5 else ""
+                    if not any(
+                        version_range[key]
+                        for key in (
+                            "start_including",
+                            "start_excluding",
+                            "end_including",
+                            "end_excluding",
+                        )
+                    ):
+                        version_range = {
+                            "version_scheme": "OPAQUE",
+                            "status": version_range["status"],
+                            "exact_versions": [cpe_version]
+                            if cpe_version not in {"", "*", "-"}
+                            else [],
+                            "all_versions": cpe_version == "*",
+                        }
                     products.append(
                         {
                             "vendor": "",
@@ -257,6 +291,7 @@ class NVDConnector:
                             "conditions": {
                                 key: value for key, value in match.items() if key != "criteria"
                             },
+                            "version_ranges": [version_range],
                         }
                     )
         return NormalizedRecord(
@@ -303,6 +338,7 @@ class OSVConnector:
                         "ranges": entry.get("ranges", []),
                         "versions": entry.get("versions", []),
                     },
+                    "version_ranges": osv_version_ranges(entry),
                 }
             )
         severity = next(
@@ -427,6 +463,7 @@ class CVEOrgConnector:
                             "product": affected.get("product") or affected.get("packageName") or "",
                             "cpe23": cpe23,
                             "conditions": conditions,
+                            "version_ranges": cve_version_ranges(affected),
                         }
                     )
         state = str(metadata.get("state") or "PUBLISHED").upper()
@@ -581,6 +618,11 @@ class GitHubAdvisoriesConnector:
                         "first_patched_version": patched,
                         "vulnerable_functions": vulnerability.get("vulnerable_functions") or [],
                     },
+                    "version_ranges": github_version_range(
+                        vulnerability.get("vulnerable_version_range"),
+                        package.get("ecosystem"),
+                        patched,
+                    ),
                 }
             )
         summary = value.get("description") or value.get("summary") or ""
@@ -683,6 +725,9 @@ class RedHatConnector(VendorCVEConnector):
                     "cpe23": cpe23,
                     "patch_status": "PATCH_AVAILABLE",
                     "conditions": conditions,
+                    "version_ranges": [
+                        {"version_scheme": "OPAQUE", "fixed": release.get("package")}
+                    ],
                 }
             )
         for state in value.get("package_state") or []:
@@ -695,12 +740,22 @@ class RedHatConnector(VendorCVEConnector):
             cpe23 = cpe if cpe.startswith("cpe:2.3:") else ""
             if cpe and not cpe23:
                 conditions["cpe"] = cpe
+            not_affected = str(state.get("fix_state") or "").lower() == "not affected"
             products.append(
                 {
                     "vendor": self.vendor_name,
                     "product": state.get("product_name") or "",
                     "cpe23": cpe23,
                     "conditions": conditions,
+                    "version_ranges": [
+                        {
+                            "version_scheme": "OPAQUE",
+                            "status": "UNAFFECTED",
+                            "all_versions": True,
+                        }
+                    ]
+                    if not_affected
+                    else [],
                 }
             )
         title = bugzilla.get("description") or "Red Hat CVE record"

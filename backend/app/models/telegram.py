@@ -42,6 +42,7 @@ class TelegramChatSettings(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     language: Mapped[str] = mapped_column(String(10), default="ru")
     severity_filter: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["CRITICAL", "HIGH"])
     category_filter: Mapped[list[str]] = mapped_column(JSON, default=list)
+    vendor_product_filter: Mapped[list[dict]] = mapped_column(JSON, default=list)
     asset_relevance_filter: Mapped[list[str]] = mapped_column(
         JSON, default=lambda: ["DIRECT_MATCH", "POTENTIAL_MATCH"]
     )

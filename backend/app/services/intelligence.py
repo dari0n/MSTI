@@ -15,6 +15,7 @@ from app.core.security import SecretBox
 from app.models.base import utcnow
 from app.models.intelligence import (
     AffectedProduct,
+    AffectedVersionRange,
     CVERecord,
     Source,
     SourceFetchHistory,
@@ -26,6 +27,8 @@ from app.models.intelligence import (
 )
 from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
 from app.services.audit import add_audit
+from app.services.categories import classify_categories, merge_categories, vulnerability_categories
+from app.services.version_ranges import normalize_range, range_identity
 
 DEFAULT_CONFIG = {
     "CISA_KEV": {},
@@ -117,6 +120,93 @@ async def get_source(db: AsyncSession, source_id: UUID) -> Source:
 async def list_sources(db: AsyncSession, settings: Settings) -> list[SourceOut]:
     result = await db.execute(select(Source).order_by(Source.name))
     return [source_to_out(settings, source) for source in result.scalars().unique()]
+
+
+async def list_source_history(
+    db: AsyncSession,
+    source_id: UUID,
+    limit: int,
+    offset: int,
+    status: str | None,
+) -> tuple[list[SourceFetchHistory], int]:
+    source = await get_source(db, source_id)
+    filters = [SourceFetchHistory.source_id == source.id]
+    if status:
+        filters.append(SourceFetchHistory.status == status)
+    total = await db.scalar(
+        select(func.count()).select_from(SourceFetchHistory).where(*filters)
+    )
+    result = await db.scalars(
+        select(SourceFetchHistory)
+        .where(*filters)
+        .order_by(SourceFetchHistory.started_at.desc(), SourceFetchHistory.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(result), total or 0
+
+
+def source_item_to_out(item: SourceItem) -> dict:
+    return {
+        "id": item.id,
+        "source_id": item.source_id,
+        "external_id": item.external_id,
+        "canonical_url": item.canonical_url,
+        "content_hash": item.content_hash,
+        "language": item.language,
+        "source_published_at": item.source_published_at,
+        "source_modified_at": item.source_modified_at,
+        "fetched_at": item.fetched_at,
+        "content_preview": item.content_text[:500],
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+
+
+async def list_source_items(
+    db: AsyncSession,
+    source_id: UUID,
+    limit: int,
+    offset: int,
+    query: str | None,
+) -> tuple[list[dict], int]:
+    source = await get_source(db, source_id)
+    filters = [SourceItem.source_id == source.id]
+    if query and query.strip():
+        pattern = f"%{query.strip()}%"
+        filters.append(
+            or_(
+                SourceItem.external_id.ilike(pattern),
+                SourceItem.canonical_url.ilike(pattern),
+                SourceItem.content_text.ilike(pattern),
+            )
+        )
+    total = await db.scalar(select(func.count()).select_from(SourceItem).where(*filters))
+    result = await db.scalars(
+        select(SourceItem)
+        .where(*filters)
+        .order_by(SourceItem.fetched_at.desc(), SourceItem.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [source_item_to_out(item) for item in result], total or 0
+
+
+async def get_source_item(db: AsyncSession, source_id: UUID, item_id: UUID) -> dict:
+    source = await get_source(db, source_id)
+    item = await db.scalar(
+        select(SourceItem).where(
+            SourceItem.id == item_id,
+            SourceItem.source_id == source.id,
+        )
+    )
+    if item is None:
+        raise not_found("Source item not found")
+    return {
+        **source_item_to_out(item),
+        "content_text": item.content_text,
+        "raw_payload": item.raw_payload,
+    }
 
 
 def validate_connector_config(source_type: str, config: dict) -> None:
@@ -299,6 +389,10 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
             cve.cve_status = record.cve_status
         if record.cwe_ids:
             cve.cwe_ids = sorted(set(cve.cwe_ids or []) | set(record.cwe_ids))
+    vulnerability.categories = merge_categories(
+        vulnerability_categories(vulnerability),
+        classify_categories(record.title, record.summary, record.cwe_ids),
+    )
     link = await db.scalar(
         select(VulnerabilitySource).where(
             VulnerabilitySource.vulnerability_id == vulnerability.id,
@@ -322,6 +416,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                 },
             )
         )
+    synced_products = []
     for product in record.products:
         vendor = str(product.get("vendor") or "")[:255]
         name = str(product.get("product") or "")[:255]
@@ -337,20 +432,54 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
             )
         )
         if existing is None:
-            db.add(
-                AffectedProduct(
-                    vulnerability_id=vulnerability.id,
-                    source_item_id=item.id,
-                    vendor=vendor,
-                    product=name,
-                    cpe23=cpe,
-                    patch_status=patch_status,
-                    applicability_conditions=product.get("conditions") or {},
-                )
+            existing = AffectedProduct(
+                vulnerability_id=vulnerability.id,
+                source_item_id=item.id,
+                vendor=vendor,
+                product=name,
+                cpe23=cpe,
+                patch_status=patch_status,
+                applicability_conditions=product.get("conditions") or {},
             )
+            db.add(existing)
         else:
             existing.patch_status = patch_status
             existing.applicability_conditions = product.get("conditions") or {}
+        synced_products.append((existing, product))
+    await db.flush()
+    existing_ranges = await db.execute(
+        select(AffectedVersionRange)
+        .join(AffectedProduct, AffectedProduct.id == AffectedVersionRange.affected_product_id)
+        .where(AffectedProduct.source_item_id == item.id)
+    )
+    ranges_by_identity = {
+        (item_range.affected_product_id, item_range.identity_hash): item_range
+        for item_range in existing_ranges.scalars()
+    }
+    desired_identities = set()
+    for affected_product, product in synced_products:
+        for source_range in product.get("version_ranges") or []:
+            normalized = normalize_range(source_range)
+            if normalized is None:
+                continue
+            identity = range_identity(normalized)
+            key = (affected_product.id, identity)
+            desired_identities.add(key)
+            if key not in ranges_by_identity:
+                db.add(
+                    AffectedVersionRange(
+                        affected_product_id=affected_product.id,
+                        identity_hash=identity,
+                        **normalized,
+                    )
+                )
+    for key, item_range in ranges_by_identity.items():
+        if key not in desired_identities:
+            await db.delete(item_range)
+    if changed:
+        from app.services.intelligence_publications import enqueue_vulnerability_notifications
+
+        await enqueue_vulnerability_notifications(db, vulnerability)
     return created, changed and not created
 
 
@@ -545,6 +674,7 @@ async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -
         "cvss_vector": cve.cvss_vector if cve else None,
         "cve_status": cve.cve_status if cve else None,
         "cwe_ids": (cve.cwe_ids or []) if cve else [],
+        "categories": vulnerability_categories(vulnerability),
         "published_at": published_at,
         "last_modified_at": modified_at,
         "first_seen_at": vulnerability.first_seen_at,
@@ -570,6 +700,27 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
             "cpe23": product.cpe23,
             "patch_status": product.patch_status,
             "conditions": product.applicability_conditions,
+            "version_ranges": [
+                {
+                    key: getattr(item_range, key)
+                    for key in (
+                        "id",
+                        "version_scheme",
+                        "status",
+                        "introduced",
+                        "fixed",
+                        "last_affected",
+                        "start_including",
+                        "start_excluding",
+                        "end_including",
+                        "end_excluding",
+                        "excluded_versions",
+                        "exact_versions",
+                        "all_versions",
+                    )
+                }
+                for item_range in product.version_ranges
+            ],
         }
         for product in products.scalars()
     ]
@@ -579,3 +730,14 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
         .where(VulnerabilitySnapshot.vulnerability_id == vulnerability.id)
     )
     return output
+
+
+async def list_affected_product_identities(db: AsyncSession) -> list[dict]:
+    result = await db.execute(
+        select(AffectedProduct.vendor, AffectedProduct.product)
+        .where(AffectedProduct.product != "")
+        .distinct()
+        .order_by(AffectedProduct.vendor, AffectedProduct.product)
+        .limit(1000)
+    )
+    return [{"vendor": vendor, "product": product} for vendor, product in result]

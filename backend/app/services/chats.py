@@ -39,6 +39,7 @@ def chat_to_out(chat: TelegramChat) -> TelegramChatOut:
             language=settings.language,
             severity=settings.severity_filter,
             categories=settings.category_filter,
+            vendor_products=settings.vendor_product_filter,
             asset_relevance=settings.asset_relevance_filter,
             exploit_intelligence=settings.exploit_filter,
             weekly_digest=settings.weekly_digest_settings,
@@ -166,6 +167,7 @@ def _apply_settings(settings: TelegramChatSettings, payload: ChatSettingsIn) -> 
     settings.language = payload.language
     settings.severity_filter = payload.severity
     settings.category_filter = payload.categories
+    settings.vendor_product_filter = [item.model_dump() for item in payload.vendor_products]
     settings.asset_relevance_filter = payload.asset_relevance
     settings.exploit_filter = payload.exploit_intelligence
     settings.weekly_digest_settings = payload.weekly_digest
@@ -270,6 +272,24 @@ async def remove_chat(db: AsyncSession, chat_id, actor_user_id, reason: str) -> 
     await db.commit()
 
 
+def matches_vendor_product_filter(vendor: str, product: str, filters: list[dict]) -> bool:
+    if not filters:
+        return True
+    normalized_vendor = vendor.strip().casefold()
+    normalized_product = product.strip().casefold()
+    for item in filters:
+        expected_vendor = str(item.get("vendor") or "").strip().casefold()
+        expected_product = str(item.get("product") or "").strip().casefold()
+        if not expected_vendor and not expected_product:
+            continue
+        if expected_vendor and normalized_vendor != expected_vendor:
+            continue
+        if expected_product and normalized_product != expected_product:
+            continue
+        return True
+    return False
+
+
 async def publishing_globally_enabled(db: AsyncSession) -> bool:
     setting = await db.scalar(
         select(SystemSetting).where(SystemSetting.key == "telegram.publishing_enabled")
@@ -367,4 +387,9 @@ async def list_publications(
         .limit(limit)
         .offset(offset)
     )
-    return [PublicationOut.model_validate(item) for item in result.scalars().all()]
+    output = []
+    for item in result.scalars().all():
+        publication = PublicationOut.model_validate(item)
+        publication.subject = str(item.payload.get("subject") or "") or None
+        output.append(publication)
+    return output

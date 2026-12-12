@@ -1,6 +1,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.moderation import ModerationItem
 from app.models.telegram import Publication, TelegramChat
 
 
@@ -22,12 +23,16 @@ async def get_dashboard_summary(db: AsyncSession) -> dict:
             Publication.status.in_(["PENDING", "RETRY_SCHEDULED", "SENDING"])
         )
     )
+    moderation_pending = await db.scalar(
+        select(func.count(ModerationItem.id)).where(ModerationItem.status == "PENDING")
+    )
     return {
         "total_chats": total_chats or 0,
         "enabled_chats": enabled_chats or 0,
         "publications_sent": sent or 0,
         "publications_failed": failed or 0,
         "publications_pending": pending or 0,
+        "moderation_pending": moderation_pending or 0,
         "phase": "CORE_INFRASTRUCTURE",
         "intelligence_status": "PLANNED_PHASE_2",
     }
