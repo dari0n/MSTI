@@ -22,6 +22,7 @@ from app.models.intelligence import (
     VulnerabilitySource,
 )
 from app.models.moderation import ModerationHistory, ModerationItem
+from app.models.stix import StixBulletin
 from app.models.system import AuditLog, Operation, SystemSetting
 from app.models.telegram import Publication, PublicationHistory, TelegramChat, TelegramChatSettings
 
@@ -44,6 +45,7 @@ __all__ = [
     "SourceFetchHistory",
     "SourceHealth",
     "SourceItem",
+    "StixBulletin",
     "SystemSetting",
     "TelegramChat",
     "TelegramChatSettings",

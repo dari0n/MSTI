@@ -8,6 +8,7 @@ from app.api.routes import (
     intelligence,
     moderation,
     settings,
+    stix,
     system,
     users,
 )
@@ -22,3 +23,4 @@ router.include_router(intelligence.router)
 router.include_router(moderation.router)
 router.include_router(users.router)
 router.include_router(system.router)
+router.include_router(stix.router)
