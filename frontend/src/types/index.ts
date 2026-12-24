@@ -53,6 +53,7 @@ export interface VendorProduct {
 }
 
 export interface ChatSettings {
+  post_template?: string
   language: string
   severity: string[]
   categories: string[]
@@ -274,6 +275,7 @@ export interface VulnerabilityTag {
 }
 
 export interface Vulnerability {
+  possible_duplicates?: string[]
   tags?: VulnerabilityTag[]
   id: string
   record_type: 'CVE' | 'ADVISORY'

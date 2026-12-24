@@ -330,3 +330,35 @@ async def test_manual_post_and_toggle(app, client, admin_auth, monkeypatch):
             await deliver_publication(db, app.state.settings, pending.id, bot=bot)
         ).status == "BLOCKED"
         assert len(bot.calls) == 1
+
+
+async def test_custom_chat_template(app, client, admin_auth, monkeypatch):
+    from app.services import publisher
+
+    bot = FakeBot()
+
+    async def fake_send(self, **kwargs):
+        return await bot.send_message(**kwargs)
+
+    monkeypatch.setattr(publisher.Bot, "send_message", fake_send)
+    async with app.state.sessionmaker() as db:
+        record = await _ingest(db, "CVE-2099-0092", 8, [])
+        chat = _chat(-100339, "Template", [])
+        chat.settings.post_template = "{heading}\n{cvss}\n#SOC"
+        db.add(chat)
+        await db.commit()
+        path = f"/api/v1/vulnerabilities/{record.id}/telegram"
+        preview = (await client.get(path)).json()[0]["text"]
+        assert preview.endswith("#SOC") and "Official" not in preview and "Описание" not in preview
+        url = path + f"?chat_id={chat.id}&version={record.version}"
+        assert (
+            await client.post(url, json={"draft": "fake"}, headers=admin_auth)
+        ).status_code == 409
+        res = await client.post(url, json={"draft": preview + "\nmanual"}, headers=admin_auth)
+        assert res.json()["status"] == "SENT"
+        assert bot.calls[0]["text"].endswith("\\#SOC\nmanual")
+        other = await _ingest(db, "CVE-2099-0093", 8, [])
+        await db.commit()
+        auto = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
+        assert auto.payload["text"].endswith("#SOC")
+        assert str(other.id) == auto.payload["vulnerability_id"]

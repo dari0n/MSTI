@@ -1,11 +1,12 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 
 from app.api.deps import DB, CurrentAuth, require_permission
 from app.core import permissions
 from app.core.config import Settings
+from app.core.errors import AppError
 from app.schemas.common import ActionRequest
 from app.schemas.intelligence import (
     AffectedProductIdentityOut,
@@ -20,6 +21,7 @@ from app.schemas.intelligence import (
     TagOut,
     VulnerabilityDetailOut,
 )
+from app.services import statistics
 from app.services import tags as tag_service
 from app.services.collection_report import collection_report
 from app.services.favorites import set_favorite
@@ -230,7 +232,45 @@ async def publish_post(
     _: VulnerabilityRead,
     context: TelegramWrite,
     review_only: bool = False,
+    draft: Annotated[str | None, Body(embed=True, min_length=1, max_length=4000)] = None,
 ):
     return await send_post(
-        db, settings(request), vulnerability_id, chat_id, version, context.user.id, review_only
+        db,
+        settings(request),
+        vulnerability_id,
+        chat_id,
+        version,
+        context.user.id,
+        review_only,
+        draft,
     )
+
+
+@router.get("/analytics/heatmap")
+async def heatmap_route(
+    db: DB,
+    _: VulnerabilityRead,
+    days: int = Query(14, ge=1, le=30),
+    tag: Annotated[list[str] | None, Query(max_length=8)] = None,
+    minimum: float = Query(0, ge=0, le=10),
+    maximum: float = Query(10, ge=0, le=10),
+    unknown: bool = True,
+    cell: str | None = Query(
+        None, pattern=r"^\d{4}-\d{2}-\d{2}/(critical|high|medium|low|zero|none)$"
+    ),
+):
+    if minimum > maximum:
+        raise AppError(422, "CVSS_RANGE", "Нижняя граница CVSS превышает верхнюю")
+    return await statistics.heatmap(db, days, tag, minimum, maximum, unknown, cell)
+
+
+@router.get("/analytics/quality")
+async def quality_route(
+    db: DB, _: SourceRead, _v: VulnerabilityRead, days: int = Query(14, ge=1, le=30)
+):
+    return await statistics.quality(db, days)
+
+
+@router.get("/vulnerabilities/{vulnerability_id}/lifecycle")
+async def lifecycle_route(vulnerability_id: UUID, db: DB, _: VulnerabilityRead):
+    return await statistics.lifecycle(db, vulnerability_id)

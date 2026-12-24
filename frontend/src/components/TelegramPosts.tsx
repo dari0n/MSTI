@@ -63,6 +63,7 @@ const statuses: Record<string,string> = {
 export function TelegramPost({ id, version }: { id: string; version: number }) {
   const allowed = useAuth().user?.permissions.includes('telegram:write')
   const [options, setOptions] = useState<Destination[]>()
+  const [draft,setDraft] = useState<string>()
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -87,7 +88,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     setBusy(true)
     setError('')
     try {
-      const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review)
+      const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review, draft === undefined ? undefined : {draft:chat.text.split('\n')[0]+'\n'+draft})
       setStatus((statuses[result.status] ?? result.status) + (result.duplicate ? ' · повтор не создавался' : ''))
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
@@ -102,14 +103,21 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     }}>Обновить список чатов</Button>}
     {options?.length === 0 && <p>Нет подходящих чатов. Проверьте глобальную отправку, разрешения чатов и фильтры.</p>}
     {!!options?.length && <select disabled={busy} aria-label="Чат Telegram" className="w-full rounded-md border bg-card p-2"
-      value={selected} onChange={e => { setSelected(e.target.value); setStatus(''); setError('') }}>
+      value={selected} onChange={e => { setSelected(e.target.value); setDraft(undefined); setStatus(''); setError('') }}>
       <option value="">Выберите чат Telegram</option>
       {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
     </select>}
     {chat && <>
       <details>
         <summary className="cursor-pointer text-xs text-primary">Предпросмотр · MarkdownV2</summary>
-        <div className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/40 p-4 text-xs leading-5 first-line:font-bold">{chat.text}</div>
+        <div className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/40 p-4 text-xs leading-5 first-line:font-bold"><strong>{chat.text.split('\n')[0]}</strong>{'\n'}{draft ?? chat.text.split('\n').slice(1).join('\n')}</div>
+        {!chat.review && <div className="mt-3 space-y-2">
+          <label className="text-xs" htmlFor="post-draft">Изменить только этот пост</label>
+          <textarea id="post-draft" rows={8} disabled={busy||!!status} className="w-full rounded border bg-card p-3 text-xs" maxLength={3999-chat.text.split('\n')[0].length}
+            value={draft ?? chat.text.split('\n').slice(1).join('\n')} onChange={e=>setDraft(e.target.value)} />
+          <button type="button" className="text-xs text-primary" disabled={busy||!!status} onClick={()=>setDraft(undefined)}>Вернуть шаблон</button>
+        </div>}
+        {chat.review && <p className="mt-2 text-xs">Для согласования используется сохранённый текст заявки.</p>}
       </details>
       <Button className="w-full" disabled={busy || !!status} onClick={send}>
         {busy ? 'Обработка…' : chat.review ? 'На модерацию' : 'Отправить пост'}

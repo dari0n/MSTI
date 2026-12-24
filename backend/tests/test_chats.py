@@ -163,3 +163,24 @@ async def test_chat_vendor_product_filter_round_trip_and_validation(client, admi
         headers={**admin_auth, "If-Match": '"3"'},
     )
     assert response.status_code == 422
+
+
+async def test_post_template_round_trip(client, admin_auth):
+    chat = await _create_chat(client, admin_auth)
+    path = f"/api/v1/telegram/chats/{chat['id']}"
+    headers = {**admin_auth, "If-Match": '"1"'}
+    assert (
+        await client.patch(path, headers=headers, json={"settings": {"post_template": "bad"}})
+    ).status_code == 422
+    template = "{heading}\n\n{summary}\n#SOC"
+    response = await client.patch(
+        path, headers=headers, json={"settings": {"post_template": template}}
+    )
+    assert response.status_code == 200, response.text
+    assert (await client.get(path)).json()["settings"]["post_template"] == template
+    response = await client.patch(
+        path,
+        headers={**admin_auth, "If-Match": '"2"'},
+        json={"settings": {"publication_mode": "AUTOMATIC"}},
+    )
+    assert response.json()["settings"]["post_template"] == template

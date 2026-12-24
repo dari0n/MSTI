@@ -19,6 +19,8 @@ def test_backfill(tmp_path):
 
     with closing(sqlite3.connect(path)) as db:
         db.executescript("""
+            CREATE TABLE telegram_chat_settings(id INTEGER PRIMARY KEY);
+            INSERT INTO telegram_chat_settings VALUES (1);
             CREATE TABLE vulnerabilities(id CHAR(32) PRIMARY KEY);
             CREATE TABLE affected_products(id INTEGER, vulnerability_id CHAR(32),
                 source_item_id CHAR(32),product TEXT,cpe23 TEXT, applicability_conditions JSON);
@@ -32,9 +34,11 @@ def test_backfill(tmp_path):
             )
         db.commit()
         migrate("stamp", "b1af53ec2749")
-        migrate("upgrade", "21922c33ade1")
+        migrate("upgrade", "73acd189c210")
+        assert db.execute("SELECT post_template FROM telegram_chat_settings").fetchone() == ("",)
         assert db.execute("SELECT key FROM vulnerability_tags").fetchall() == [("mail",)]
         migrate("downgrade", "b1af53ec2749")
+        assert db.execute("SELECT * FROM telegram_chat_settings").fetchone() == (1,)
         assert not db.execute(
             "SELECT name FROM sqlite_master WHERE name='vulnerability_tags'"
         ).fetchall()

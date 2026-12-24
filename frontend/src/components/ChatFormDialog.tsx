@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+import { PostTemplate } from '@/components/PostTemplate'
 import { LoaderCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
   const [categories, setCategories] = useState<string[]>([])
   const [vendorProducts, setVendorProducts] = useState<VendorProduct[]>([])
   const [mode, setMode] = useState<'AUTOMATIC' | 'APPROVAL_REQUIRED'>('APPROVAL_REQUIRED')
+  const [template,setTemplate] = useState('')
   const [frequency, setFrequency] = useState(60)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -42,6 +44,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
     setCategories(chat?.settings.categories || [])
     setVendorProducts(chat?.settings.vendor_products || [])
     setMode(chat?.settings.publication_mode || 'APPROVAL_REQUIRED')
+    setTemplate(chat?.settings.post_template || '')
     setFrequency(chat?.settings.publication_frequency_seconds ?? 60)
     setError('')
   }, [chat, open])
@@ -52,7 +55,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
       if (chat) {
         await api.patch(`/telegram/chats/${chat.id}`, {
           title, description: description || null,
-          settings: { ...chat.settings, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
+          settings: { ...chat.settings, post_template:template, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
         }, { 'If-Match': `"${chat.resource_version}"` })
         toast.success('Настройки чата обновлены')
       } else {
@@ -72,6 +75,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
       <div className="min-w-0"><Label htmlFor="chat-description" className="field-label">Описание</Label><Textarea id="chat-description" maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Назначение чата и владелец" className="bg-card" /></div>
       {chat && <>
         <fieldset className="min-w-0"><legend className="field-label">Уровни критичности</legend><div className="flex min-w-0 flex-wrap gap-2">{severities.map((item) => <label key={item} className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-[11px] font-medium transition-colors ${severity.includes(item) ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input text-muted-foreground hover:bg-secondary'}`}><input type="checkbox" className="accent-[#8be0aa]" checked={severity.includes(item)} onChange={() => setSeverity((current) => current.includes(item) ? current.filter((value) => value !== item) : [...current, item])} />{item}</label>)}</div>{severity.length === 0 && <p className="mt-2 text-xs text-[#f3a49e]">Выберите хотя бы один уровень.</p>}</fieldset>
+        <PostTemplate value={template} change={setTemplate} />
         <CategoryFilterField value={categories} onChange={setCategories} />
         <ProductFilterField value={vendorProducts} onChange={setVendorProducts} />
         <div className="grid min-w-0 gap-5 sm:grid-cols-2"><div className="min-w-0"><Label htmlFor="mode" className="field-label">Режим публикации</Label><select id="mode" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} className="h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs"><option value="APPROVAL_REQUIRED">Требуется подтверждение</option><option value="AUTOMATIC">Автоматически</option></select>{mode === 'AUTOMATIC' && <p className="mt-2 text-[11px] leading-5 text-muted-foreground">Автоматически отправляются только записи с официальным CVSS, совпадающим с выбранными уровнями. Без CVSS запись попадёт на модерацию, но не будет отправлена автоматически.</p>}</div><div className="min-w-0"><Label htmlFor="frequency" className="field-label">Интервал, секунд</Label><Input id="frequency" type="number" min={0} max={86400} required value={frequency} onChange={(e) => setFrequency(Number(e.target.value))} className="h-11 bg-card" /></div></div>

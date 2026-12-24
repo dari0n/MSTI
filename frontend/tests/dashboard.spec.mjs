@@ -108,3 +108,27 @@ test('open favorite history and inspect same-source CVSS changes', async ({ page
   await page.getByRole('tab', { name: 'Карточка' }).click()
   await expect(history).toBeHidden()
 })
+
+test('statistics keeps filters across modules and links to matches', async ({ page }) => {
+  await page.route('**/api/v1/**',route=>{
+    const url=new URL(route.request().url())
+    if(url.pathname.endsWith('/auth/me')) return route.fulfill({json:{
+      user:{email:'reader@example.org',roles:['READ_ONLY'],permissions:['source:read','vulnerability:read']},csrf_token:'fixture',
+    }})
+    if(url.pathname.endsWith('/quality')) return route.fulfill({json:{sources:[]}})
+    if(url.pathname.endsWith('/heatmap')) return route.fulfill({json:{
+      days:['2026-12-01'],cells:[{day:'2026-12-01',band:'critical',count:1}],
+      sample:url.searchParams.get('cell')?['CVE-2026-0001']:[],
+    }})
+    return route.fulfill({json:[{label:'OWA',count:1}]})
+  })
+  await page.goto(base+'/statistics')
+  await page.getByRole('button',{name:'+ OWA'}).click()
+  await page.getByLabel('Оценка CVSS').selectOption('9')
+  await page.getByRole('button',{name:'2026-12-01 · 9–10 · 1'}).click()
+  await page.getByRole('button',{name:'Качество источников'}).click()
+  await expect(page.getByText('Источники пока не подключены.')).toBeVisible()
+  await page.getByRole('button',{name:'Тепловая карта'}).click()
+  await expect(page.getByLabel('Оценка CVSS')).toHaveValue('9')
+  await expect(page.getByRole('link',{name:'CVE-2026-0001'})).toHaveAttribute('href','/vulnerabilities?q=CVE-2026-0001&tag=OWA')
+})

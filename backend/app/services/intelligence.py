@@ -31,6 +31,7 @@ from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, Sync
 from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
+from app.services.statistics import possible_duplicates
 from app.services.timeline import capture
 from app.services.version_ranges import normalize_range, range_identity
 
@@ -668,12 +669,14 @@ async def list_vulnerabilities(
     )
     result = await db.execute(statement)
     vulnerabilities = result.unique().all()
+    duplicates = await possible_duplicates(db, [v.id for v, _ in vulnerabilities])
     by_id = await tag_service.tags_for(db, [v.id for v, _ in vulnerabilities])
     output = []
     for vulnerability, prior in vulnerabilities:
         item = await vulnerability_to_out(db, vulnerability)
         item.update(
             version=vulnerability.version,
+            possible_duplicates=duplicates.get(vulnerability.id, []),
             tags=by_id.get(vulnerability.id, []),
             favorite=prior is not None,
             changed=prior is not None and prior < vulnerability.version,

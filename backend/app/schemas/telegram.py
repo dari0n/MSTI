@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.services.categories import CATEGORIES
+from app.services.post_template import validate_template
 
 SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"}
 RELEVANCE = {"DIRECT_MATCH", "POTENTIAL_MATCH", "RELATED", "NOT_AFFECTED", "UNKNOWN"}
@@ -26,6 +27,9 @@ class VendorProductIn(BaseModel):
 
 
 class ChatSettingsIn(BaseModel):
+    post_template: str = Field(default="",max_length=1000)
+    check_template = field_validator("post_template")(validate_template)
+
     language: str = Field(default="ru", min_length=2, max_length=10)
     severity: list[str] = ["CRITICAL", "HIGH"]
     categories: list[str] = []

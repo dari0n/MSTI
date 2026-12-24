@@ -43,6 +43,7 @@ def chat_to_out(chat: TelegramChat) -> TelegramChatOut:
             asset_relevance=settings.asset_relevance_filter,
             exploit_intelligence=settings.exploit_filter,
             weekly_digest=settings.weekly_digest_settings,
+            post_template=settings.post_template or "",
             publication_mode=settings.publication_mode,
             publication_frequency_seconds=settings.publication_frequency_seconds,
         ),
@@ -171,6 +172,8 @@ def _apply_settings(settings: TelegramChatSettings, payload: ChatSettingsIn) -> 
     settings.asset_relevance_filter = payload.asset_relevance
     settings.exploit_filter = payload.exploit_intelligence
     settings.weekly_digest_settings = payload.weekly_digest
+    if "post_template" in payload.model_fields_set:
+        settings.post_template = payload.post_template
     settings.publication_mode = payload.publication_mode
     settings.publication_frequency_seconds = payload.publication_frequency_seconds
 

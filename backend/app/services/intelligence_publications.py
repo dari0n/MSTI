@@ -24,6 +24,7 @@ from app.services.chats import (
     matches_vendor_product_filter,
     publishing_globally_enabled,
 )
+from app.services.post_template import render_template
 
 ALERT_KIND = "VULNERABILITY_ALERT"
 
@@ -127,36 +128,37 @@ def render_vulnerability_alert(
     products: list[AffectedProduct],
     source_urls: list[str],
     severity: str | None,
+    template: str = "",
 ) -> str:
     cve = vulnerability.cve
     identifier = cve.cve_id if cve else vulnerability.normalization_key
     heading = severity or "ТРЕБУЕТСЯ ПРОВЕРКА"
-    lines = [f"🚨 {heading} — {identifier}", "", vulnerability.title]
+    fields = {
+        "heading": f"🚨 {heading} — {identifier}",
+        "title": vulnerability.title,
+        "advice": "Проверьте затронутые версии и рекомендации в первоисточниках.",
+    }
     if products:
-        lines.extend(["", "Продукты: " + ", ".join(_product_label(item) for item in products[:5])])
+        fields["products"] = "Продукты: " + ", ".join(_product_label(item) for item in products[:5])
         range_labels = [
             f"{_product_label(product)}: {label}"
             for product in products[:5]
             if (label := _range_label(product))
         ]
         if range_labels:
-            lines.extend(["", "Затронутые версии:", *range_labels])
+            fields["versions"] = "Затронутые версии:\n" + "\n".join(range_labels)
     if cve and cve.cvss_score is not None:
         version = f" (CVSS {cve.cvss_version})" if cve.cvss_version else ""
-        lines.extend(["", f"Официальный CVSS: {float(cve.cvss_score):.1f}{version}"])
+        fields["cvss"] = f"Официальный CVSS: {float(cve.cvss_score):.1f}{version}"
     else:
-        lines.extend(["", "Оценка CVSS отсутствует. Требуется проверка аналитика."])
+        fields["cvss"] = "Оценка CVSS отсутствует. Требуется проверка аналитика."
     if vulnerability.canonical_summary:
-        lines.extend(["", "Описание источника:", vulnerability.canonical_summary[:1600]])
+        fields["summary"] = "Описание источника:\n" + vulnerability.canonical_summary[:1600]
     if cve and cve.published_at:
-        lines.extend(["", f"Дата публикации: {cve.published_at.date().isoformat()}"])
+        fields["date"] = f"Дата публикации: {cve.published_at.date().isoformat()}"
     if source_urls:
-        lines.extend(["", "Источники:", *source_urls[:3]])
-    lines.extend(["", "Проверьте затронутые версии и рекомендации в первоисточниках."])
-    text = "\n".join(lines)
-    if len(text) > 4000:
-        text = text[:3950].rstrip() + "\n…\nПолное описание доступно в MailSec Intelligence."
-    return text
+        fields["sources"] = "Источники:\n" + "\n".join(source_urls[:3])
+    return render_template(template, fields)
 
 
 def vulnerability_alert_payload(
@@ -164,6 +166,7 @@ def vulnerability_alert_payload(
     products: list[AffectedProduct],
     source_urls: list[str],
     severity: str | None,
+    template: str = "",
 ) -> dict:
     cve = vulnerability.cve
     return {
@@ -176,7 +179,9 @@ def vulnerability_alert_payload(
         "matched_products": [
             {"vendor": item.vendor, "product": item.product} for item in products[:10]
         ],
-        "text": render_vulnerability_alert(vulnerability, products, source_urls, severity),
+        "text": render_vulnerability_alert(
+            vulnerability, products, source_urls, severity, template
+        ),
     }
 
 
@@ -241,7 +246,7 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
         if settings.vendor_product_filter and not matching_products:
             continue
         payload = vulnerability_alert_payload(
-            vulnerability, matching_products, source_urls, severity
+            vulnerability, matching_products, source_urls, severity, settings.post_template
         )
         requires_review = settings.publication_mode == "APPROVAL_REQUIRED" or severity is None
         yield chat, payload, requires_review
@@ -254,6 +259,7 @@ async def enqueue_vulnerability_notifications(
     first_seen: bool = False,
     target: UUID | None = None,
     actor: UUID | None = None,
+    draft: str | None = None,
 ) -> list[Publication]:
     created = []
     automatic = first_seen and await auto_first_enabled(db)
@@ -327,6 +333,10 @@ async def enqueue_vulnerability_notifications(
                 },
             )
             continue
+        if draft and target and actor:
+            if draft.splitlines()[0] != payload["text"].splitlines()[0]:
+                raise conflict("POST_HEADER", "Обновите карточку и сохраните исходный заголовок.")
+            payload["text"] = draft
         payload["automatic_first"] = target is None
         publication = Publication(
             chat_id=chat.id,
@@ -381,7 +391,9 @@ async def post_options(db, vulnerability_id):
     ]
 
 
-async def send_post(db, settings, vulnerability_id, chat_id, version, actor, review_only):
+async def send_post(
+    db, settings, vulnerability_id, chat_id, version, actor, review_only, draft=None
+):
     from app.services.publisher import deliver_publication
 
     record = await db.scalar(
@@ -406,7 +418,9 @@ async def send_post(db, settings, vulnerability_id, chat_id, version, actor, rev
         raise conflict("CHAT_CHANGED", "Изменился режим чата. Откройте предпросмотр заново.")
     if not settings.telegram_bot_token:
         raise conflict("BOT_MISSING", "Не настроен токен бота Telegram.")
-    queued = await enqueue_vulnerability_notifications(db, record, target=chat_id, actor=actor)
+    queued = await enqueue_vulnerability_notifications(
+        db, record, target=chat_id, actor=actor, draft=draft
+    )
     if queued:
         publication_id = queued[0].id
         await db.commit()

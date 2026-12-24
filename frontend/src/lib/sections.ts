@@ -1,4 +1,4 @@
-import { BookOpen, Bug, ClipboardCheck, FileClock, Inbox, LayoutDashboard, Rss, Send, Settings, UsersRound, type LucideIcon } from 'lucide-react'
+import { ChartColumn, BookOpen, Bug, ClipboardCheck, FileClock, Inbox, LayoutDashboard, Rss, Send, Settings, UsersRound, type LucideIcon } from 'lucide-react'
 
 export type Section = {
   to: string
@@ -15,6 +15,7 @@ export type Section = {
 export const sections: Section[] = [
   { to: '/', group: 'Аналитика', label: 'Обзор', title: 'Обзор системы', icon: LayoutDashboard, permission: 'dashboard:read', description: 'Сбор данных, очередь проверки и доставка сообщений' },
   { to: '/vulnerabilities', group: 'Аналитика', label: 'Уязвимости', icon: Bug, permission: 'vulnerability:read', description: 'CVE, бюллетени, оценки CVSS и затронутые версии' },
+  { to: '/statistics', group: 'Аналитика', label: 'Статистика', icon: ChartColumn, permission: 'vulnerability:read', description: 'Динамика новых карточек и качество сбора', keywords: 'тепловая карта график качество источников CVSS' },
   { to: '/stix', group: 'Аналитика', label: 'Отчёты STIX', icon: Inbox, permission: 'source:write', description: 'Импорт файлов и проверка совпадений с локальной базой', keywords: 'json bundle kev' },
   { to: '/moderation', group: 'Публикации', label: 'Модерация', icon: ClipboardCheck, permission: 'moderation:read', description: 'Проверка уведомлений до отправки в Telegram', keywords: 'очередь согласование' },
   { to: '/chats', group: 'Публикации', label: 'Telegram-чаты', icon: Send, permission: 'telegram:read', description: 'Получатели, фильтры и история доставки', keywords: 'телеграм' },

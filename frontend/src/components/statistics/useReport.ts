@@ -1,0 +1,15 @@
+import { useState, useEffect } from 'react'
+import { api, errorMessage } from '@/lib/api'
+
+export function useReport<T>(path: string, revision: number) {
+  const [state, setState] = useState<{path:string; revision:number; data?:T; error?:string}>()
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      api.get<T>(path).then(data => { if (live) setState({path,revision,data}) })
+        .catch(err => { if (live) setState({path,revision,error:errorMessage(err)}) })
+    }, 180)
+    return () => { live=false; clearTimeout(timer) }
+  }, [path,revision])
+  return state?.path === path && state.revision === revision ? state : undefined
+}
