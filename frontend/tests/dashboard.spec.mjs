@@ -132,3 +132,32 @@ test('statistics keeps filters across modules and links to matches', async ({ pa
   await expect(page.getByLabel('Оценка CVSS')).toHaveValue('9')
   await expect(page.getByRole('link',{name:'CVE-2026-0001'})).toHaveAttribute('href','/vulnerabilities?q=CVE-2026-0001&tag=OWA')
 })
+
+test('fresh records precede saved row and resume can be switched off',async ({page})=>{
+  const old={id:'13072cab-b262-49e9-aae9-e73d05e02691',cve_id:'CVE-2024-3001',title:'Mail',version:1,sources:['NVD_CVE'],affected_products:[],categories:[],snapshots_count:1}
+  const fresh={...old,id:'13072cab-b262-49e9-aae9-e73d05e02692',cve_id:'CVE-2024-3002'}
+  await page.route('**/api/v1/**',route=>{
+    const url=new URL(route.request().url())
+    if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user:{id:'reader',email:'reader@example.org',roles:['READ_ONLY'],permissions:['vulnerability:read']},csrf_token:'test'}})
+    if(url.pathname.endsWith('/vulnerabilities')) {
+      const resume=url.searchParams.get('anchor')===old.id
+      return route.fulfill({json:{items:resume?[fresh,old]:[old],position:resume?1:null,total:resume?2:1,limit:50,offset:0,as_of:'2026-01-01T00:00:00Z',new_count:resume?1:0}})
+    }
+    if(url.pathname.endsWith(old.id))return route.fulfill({json:old})
+    return route.fulfill({json:[]})
+  })
+  await page.goto(base+'/vulnerabilities')
+  await page.getByRole('button',{name:old.cve_id,exact:true}).click()
+  await expect(page.locator('.feed-panel')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await expect(page.locator('tbody tr').first()).toContainText(fresh.cve_id)
+  await expect(page.locator('tr[aria-current=true]')).toContainText(old.cve_id)
+  await page.goto(base+'/settings')
+  await page.getByLabel('Запоминать раздел',{exact:false}).uncheck()
+  await page.getByLabel('Тема',{exact:true}).selectOption('light')
+  await page.goto(base+'/vulnerabilities')
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+  await expect(page.locator('tbody tr').first()).toContainText(old.cve_id)
+  await expect(page.locator('tr[aria-current=true]')).toHaveCount(0)
+})

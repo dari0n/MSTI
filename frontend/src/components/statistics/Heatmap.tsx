@@ -65,7 +65,7 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
               const id=day+'/'+key, count=counts.get(id)??0
               return <td key={day}><button disabled={!count} aria-label={day+' · '+label+' · '+count}
                 aria-pressed={cell===id} onClick={()=>change(tags,range,cell===id?'':id)}
-                className="h-10 w-full min-w-10 rounded-md font-semibold hover:ring-1 aria-pressed:ring-2 aria-pressed:ring-primary disabled:bg-secondary/40 disabled:text-muted-foreground"
+                className="heat-cell h-10 w-full min-w-10 rounded-md font-semibold hover:ring-1 aria-pressed:ring-2 aria-pressed:ring-primary disabled:bg-secondary/40 disabled:text-muted-foreground"
                 style={count ? {backgroundColor:'rgba(100,220,174,'+(.18+.8*Math.sqrt(count/max))+')',color:count/max>.22?'#091c17':'#fff'}:{}}>{count||'·'}</button></td>
             })}
           </tr>)}</tbody>

@@ -6,7 +6,7 @@ import '@fontsource/manrope/600.css'
 import '@fontsource/manrope/700.css'
 import '@/index.css'
 import { AuthProvider } from '@/hooks/useAuth'
-import { Toaster } from 'sonner'
+import { Workspace } from '@/components/Workspace'
 
 export const metadata: Metadata = {
   title: 'MailSec Intelligence',
@@ -16,5 +16,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0d1014' }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="ru"><body><Suggestions /><AuthProvider>{children}</AuthProvider><Toaster theme="dark" position="bottom-right" closeButton /></body></html>
+  return <html lang="ru"><body><Suggestions /><AuthProvider><Workspace>{children}</Workspace></AuthProvider></body></html>
 }

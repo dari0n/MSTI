@@ -1,6 +1,6 @@
-import SettingsPage from '@/views/SettingsPage'
+import PersonalSettings from '@/components/PersonalSettings'
 import { ProtectedPage } from '@/components/ProtectedPage'
 
 export default function Page() {
-  return <ProtectedPage><SettingsPage /></ProtectedPage>
+  return <ProtectedPage><PersonalSettings /></ProtectedPage>
 }

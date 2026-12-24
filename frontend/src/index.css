@@ -67,3 +67,62 @@
     margin-bottom: 1rem;
   }
 }
+
+@media screen {
+  html[data-theme="light"] {
+    color-scheme: light;
+    --background: 210 25% 96%;
+    --foreground: 218 32% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: var(--foreground);
+    --popover: 0 0% 100%;
+    --popover-foreground: var(--foreground);
+    --primary: 161 82% 23%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 212 22% 92%;
+    --secondary-foreground: var(--foreground);
+    --muted: 210 18% 92%;
+    --muted-foreground: 216 15% 36%;
+    --accent: 156 37% 90%;
+    --accent-foreground: 165 78% 18%;
+    --destructive: 355 70% 40%;
+    --border: 210 20% 84%;
+    --input: 215 17% 70%;
+    --ring: 160 72% 30%;
+  }
+  [data-theme="light"] :is([class*="text-[#dfc77c]"],.text-amber-300,.text-amber-200) {color:#815600}
+  [data-theme="light"] :is([class*="text-[#f3a49e]"],.text-red-200) {color:#ad2735}
+  [data-theme="light"] .text-emerald-200 {color:#116343}
+  [data-theme="light"] [class*="bg-[#0d1014]"] {background:white}
+  [data-theme="light"] .heat-cell {color:#102d25 !important}
+  [data-wide="true"] :is(main,header>div) {max-width:none}
+  [data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after {
+    transition-duration:0ms !important; animation-duration:0ms !important; scroll-behavior:auto !important;
+  }
+  input[type="checkbox"] {accent-color:hsl(var(--primary))}
+  .feed-compact td {padding-block:0.35rem}
+  .marked-entry {background:hsl(var(--accent));box-shadow:inset 3px 0 hsl(var(--primary))}
+}
+
+[data-slot="dialog-content"].feed-panel {
+  inset: 0 0 0 auto;
+  transform: none;
+  translate: none;
+  width: min(100vw, 46rem);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  align-content: start;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  padding: 1.25rem;
+  animation-name: none;
+}
+@media(min-width: 1100px) {
+  [data-slot="dialog-content"].feed-panel {width:clamp(35rem,48vw,50rem)}
+  body:has(.feed-panel) [data-slot="dialog-overlay"] {background:rgb(0 0 0 / 15%)}
+}
+@media(max-width: 600px) {
+  .feed-panel [role="tab"] {font-size:.7rem; padding-inline:.35rem}
+}

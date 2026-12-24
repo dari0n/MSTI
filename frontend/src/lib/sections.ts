@@ -22,7 +22,7 @@ export const sections: Section[] = [
   { to: '/sources', group: 'Управление', label: 'Источники', icon: Rss, permission: 'source:read', description: 'Подключение источников, расписание и история загрузок', keywords: 'rss nvd cisa osv red hat github' },
   { to: '/users', group: 'Управление', label: 'Пользователи', icon: UsersRound, permission: 'user:read', description: 'Учётные записи и права доступа' },
   { to: '/audit', group: 'Управление', label: 'Аудит', title: 'Журнал аудита', icon: FileClock, permission: 'audit:read', description: 'История действий пользователей и системы' },
-  { to: '/settings', group: 'Управление', label: 'Настройки', icon: Settings, permission: 'settings:read', description: 'Параметры платформы и управление отправкой', keywords: 'mfa' },
+  { to: '/settings', group: 'Управление', label: 'Настройки', icon: Settings, description: 'Оформление, клавиши, состояние и параметры платформы', keywords: 'mfa тема хоткеи светлая тёмная' },
   { to: '/help', group: 'Помощь', label: 'Инструкция', icon: BookOpen, description: 'Пошаговые сценарии и расшифровка статусов', keywords: 'справка руководство' },
 ]
 
@@ -33,6 +33,6 @@ export function sectionAt(path: string) {
 
 export function availableSections(permissions: string[], term = '') {
   const query = term.trim().toLowerCase()
-  return sections.filter(s => (!s.permission || permissions.includes(s.permission)) &&
+  return sections.filter(s => ((!s.permission || permissions.includes(s.permission)) && (s.to !== "/settings" || permissions.length > 0)) &&
     [s.label, s.group, s.title, s.description, s.keywords].join(' ').toLowerCase().includes(query))
 }

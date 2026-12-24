@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Query, Request, Response
+from pydantic import AwareDatetime
 
 from app.api.deps import DB, CurrentAuth, require_permission
 from app.core import permissions
@@ -23,6 +24,7 @@ from app.schemas.intelligence import (
 )
 from app.services import statistics
 from app.services import tags as tag_service
+from app.services.bulk import Batch, apply_batch
 from app.services.collection_report import collection_report
 from app.services.favorites import set_favorite
 from app.services.intelligence import (
@@ -169,9 +171,18 @@ async def vulnerabilities_list(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=200),
+    anchor: UUID | None = None,
+    since: AwareDatetime | None = None,
+    seek: bool = False,
 ):
-    items, total = await list_vulnerabilities(db, limit, offset, q, context.user.id, view, tag)
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return await list_vulnerabilities(
+        db, limit, offset, q, context.user.id, view, tag, anchor, seek, since
+    )
+
+
+@router.post("/vulnerabilities/bulk")
+async def bulk_changes(payload: Batch, db: DB, context: VulnerabilityRead):
+    return await apply_batch(db, context, payload)
 
 
 @router.put("/vulnerabilities/{vulnerability_id}/favorite")

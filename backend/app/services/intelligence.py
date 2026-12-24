@@ -630,6 +630,9 @@ async def list_vulnerabilities(
     user_id: UUID,
     view: str,
     tags: list[str] | None = None,
+    anchor: UUID | None = None,
+    seek: bool = False,
+    since=None,
 ):
     seen = (
         select(Favorite.seen_version)
@@ -659,11 +662,31 @@ async def list_vulnerabilities(
                 CVERecord.cve_id.ilike(pattern),
             )
         )
+    now = utcnow()
+    count = (
+        select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
+    )
+    first = Vulnerability.first_seen_at
+    position = None
+    if anchor:
+        point = await db.scalar(
+            select(first).outerjoin(Vulnerability.cve).where(*filters, Vulnerability.id == anchor)
+        )
+        if point is not None:
+            position = await db.scalar(
+                count.where(or_(first > point, (first == point) & (Vulnerability.id < anchor)))
+            )
+            if seek:
+                offset = position // limit * limit
+    new_count = await db.scalar(count.where(first > since, first <= now)) if since else 0
+    total = await db.scalar(count)
+    if offset >= total:
+        offset = max(0, (total - 1) // limit * limit)
     statement = (
         select(Vulnerability, seen)
         .outerjoin(Vulnerability.cve)
         .where(*filters)
-        .order_by(Vulnerability.last_seen_at.desc(), Vulnerability.id)
+        .order_by(first.desc(), Vulnerability.id)
         .offset(offset)
         .limit(limit)
     )
@@ -682,10 +705,15 @@ async def list_vulnerabilities(
             changed=prior is not None and prior < vulnerability.version,
         )
         output.append(item)
-    total = await db.scalar(
-        select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
-    )
-    return output, total
+    return {
+        "items": output,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "position": position,
+        "as_of": now,
+        "new_count": new_count,
+    }
 
 
 async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -> dict:

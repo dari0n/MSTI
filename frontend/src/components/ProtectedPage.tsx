@@ -12,7 +12,7 @@ export function ProtectedPage({ children }: { children: ReactNode }) {
   const pathname = usePathname() || '/'
 
   useEffect(() => {
-    if (!loading && !user) router.replace(`/login?next=${encodeURIComponent(pathname)}`)
+    if (!loading && !user) router.replace(`/login?next=${encodeURIComponent(pathname + window.location.search)}`)
   }, [loading, user, router, pathname])
 
   if (loading || !user) return <div className="flex min-h-dvh items-center justify-center bg-background"><LoaderCircle className="h-7 w-7 animate-spin text-primary" /><span className="sr-only">Загрузка</span></div>
