@@ -62,7 +62,7 @@ try {
   await page.getByRole('button', { name: 'Подтвердить', exact: true }).click()
   await page.waitForURL(`${baseURL}/`)
   await page.getByRole('heading', { name: 'Обзор системы' }).waitFor()
-  await page.getByText('Чаты в whitelist').waitFor()
+  await page.getByRole('region', { name: 'Ключевые показатели' }).waitFor()
   await shot('02-dashboard')
 
   const responsive = []

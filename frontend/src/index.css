@@ -53,3 +53,17 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+@media print {
+  :root { color-scheme: light; }
+  body, body * { background: white !important; color: black !important; }
+  aside, header, [href="#main"], .print\:hidden { display: none !important; }
+  main, main > div { display: block !important; max-width: none !important; padding: 0 !important; }
+  article { break-inside: avoid; border: 0 !important; padding: 0 !important; }
+  main:has(#login) article:first-child::before {
+    content: "MailSec Intelligence · Инструкция";
+    display: block;
+    font-weight: bold;
+    margin-bottom: 1rem;
+  }
+}

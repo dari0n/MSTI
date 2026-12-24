@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { api, errorMessage } from '@/lib/api'
 import { formatDate } from '@/components/StatusBadge'
 
@@ -41,6 +42,11 @@ export default function CollectionPanel({ revision }: { revision: number }) {
     return () => { active = false }
   }, [hours, revision])
 
+  const needsReview = (s: Report['sources'][number]) =>
+    s.freshness !== 'DISABLED' && (s.status === 'ERROR' || s.freshness !== 'FRESH')
+  const sources = [...(report?.sources ?? [])].sort((a, b) => Number(needsReview(b)) - Number(needsReview(a)))
+  const issues = sources.filter(needsReview).length
+
   return <section className="panel" aria-label="Сбор данных">
     <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
       <div>
@@ -56,19 +62,22 @@ export default function CollectionPanel({ revision }: { revision: number }) {
     </div>
     {error ? <p role="alert" className="px-5 pb-4 text-sm text-destructive">{error}</p>
       : !report ? <p className="px-5 pb-4 text-xs">Загрузка…</p>
-      : !report.sources.length ? <p className="px-5 pb-4 text-xs">Источники пока не добавлены</p>
-      : <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs">
+      : !report.sources.length ? <p className="px-5 pb-4 text-xs">Источники пока не добавлены. <Link href="/sources" className="text-primary">Перейти к источникам</Link></p>
+      : <div><div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs">
+        <span className={issues ? 'text-[#dfc77c]' : 'text-muted-foreground'}>Требуют проверки · {issues} из {sources.length}</span>
+        <Link href="/sources" className="text-primary">Открыть источники →</Link>
+      </div><div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs">
         <thead className="border-y border-border text-muted-foreground"><tr>
           {['Источник', 'Данные', 'Последний успех', 'Успешно', 'Ошибки'].map(label =>
             <th key={label} className="px-5 py-3 font-medium">{label}</th>)}
         </tr></thead>
-        <tbody className="divide-y divide-border">{report.sources.map(s => <tr key={s.id}>
+        <tbody className="divide-y divide-border">{sources.map(s => <tr key={s.id}>
           <td className="px-5 py-3">{s.type}</td>
-          <td className="px-5 py-3">{labels[s.freshness]}{s.status === 'ERROR' && s.freshness !== 'DISABLED' && ' · сбой'}</td>
+          <td className={needsReview(s) ? "px-5 py-3 text-[#dfc77c]" : "px-5 py-3"}>{labels[s.freshness]}{s.status === 'ERROR' && s.freshness !== 'DISABLED' && ' · сбой'}</td>
           <td className="px-5 py-3">{s.last_success_at ? formatDate(s.last_success_at) : '—'}</td>
           <td className="px-5 py-3">{s.succeeded}</td>
           <td className={s.failed ? 'px-5 py-3 text-[#f3a49e]' : 'px-5 py-3'}>{s.failed}</td>
         </tr>)}</tbody>
-      </table></div>}
+      </table></div></div>}
   </section>
 }

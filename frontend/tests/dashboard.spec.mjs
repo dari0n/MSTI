@@ -43,3 +43,40 @@ test('collection windows and recovery after a failed request', async ({ page }) 
   await page.getByRole('button', {name:'Обновить', exact:true}).click()
   await expect(panel).toContainText('CVE 720 ')
 })
+
+test('reader navigation, CVE search and contextual help', async ({ page }) => {
+  await page.route('**/api/v1/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/auth/me')) return route.fulfill({json: {
+      user: {email:'read@example.org', roles:['READ_ONLY'], permissions:['source:read', 'vulnerability:read']},
+      csrf_token:'fixture',
+    }})
+    if (url.pathname.endsWith('/vulnerabilities')) return route.fulfill({json: {
+      items:[], total:0, limit:50, offset:0,
+    }})
+    return route.fulfill({json:[]})
+  })
+  await page.goto(base + '/sources')
+  await expect(page.getByRole('heading', {name:'Источники', exact:true})).toBeVisible()
+  await expect(page.getByRole('button', {name:'Добавить источник'})).toHaveCount(0)
+  await expect(page.getByRole('link', {name:'Отчёты STIX'})).toHaveCount(0)
+  await page.keyboard.press('Control+k')
+  const field = page.getByLabel('Раздел или CVE', {exact:true})
+  await field.fill('CVE-2024-3094')
+  const loaded = page.waitForRequest(req => req.url().includes('/api/v1/vulnerabilities?') &&
+    new URL(req.url()).searchParams.get('q') === 'CVE-2024-3094')
+  await field.press('Enter')
+  await loaded
+  await expect(page.getByLabel('Поиск уязвимостей')).toHaveValue('CVE-2024-3094')
+  await page.getByLabel('Помощь по разделу').click()
+  await expect(page).toHaveURL(/help#vulnerabilities$/)
+  await page.getByLabel('Поиск по инструкции').fill('CVE-2024-3094')
+  await expect(page.locator('article')).toHaveCount(1)
+  await page.setViewportSize({width:375,height:740})
+  await page.getByLabel('Открыть меню').click()
+  await expect(page.getByRole('dialog').getByRole('link', {name:'Источники'})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.goto(base + '/stix')
+  await expect(page.getByRole('heading', {name:'Раздел недоступен'})).toBeVisible()
+  await expect(page.locator('input[type=file]')).toHaveCount(0)
+})
