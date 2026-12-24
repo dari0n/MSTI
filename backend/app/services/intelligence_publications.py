@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.errors import conflict, not_found
 from app.models.base import utcnow
 from app.models.intelligence import (
     AffectedProduct,
@@ -13,10 +14,16 @@ from app.models.intelligence import (
     VulnerabilitySource,
 )
 from app.models.moderation import ModerationHistory, ModerationItem
+from app.models.system import SystemSetting
 from app.models.telegram import Publication, TelegramChat, TelegramChatSettings
 from app.services.audit import add_audit
 from app.services.categories import matches_category_filter, vulnerability_categories
-from app.services.chats import matches_vendor_product_filter, publishing_globally_enabled
+from app.services.chats import (
+    assert_chat_can_receive,
+    get_chat,
+    matches_vendor_product_filter,
+    publishing_globally_enabled,
+)
 
 ALERT_KIND = "VULNERABILITY_ALERT"
 
@@ -54,6 +61,8 @@ def _chat_is_blocked(chat: TelegramChat) -> bool:
 
 
 def _explicitly_unaffected(product: AffectedProduct) -> bool:
+    if product.applicability_conditions.get("vulnerable") is False:
+        return True
     fix_state = str(product.applicability_conditions.get("fix_state") or "").casefold()
     if fix_state == "not affected":
         return True
@@ -136,7 +145,7 @@ def render_vulnerability_alert(
         version = f" (CVSS {cve.cvss_version})" if cve.cvss_version else ""
         lines.extend(["", f"Официальный CVSS: {float(cve.cvss_score):.1f}{version}"])
     else:
-        lines.extend(["", "Официальный CVSS отсутствует; severity не назначался автоматически."])
+        lines.extend(["", "Оценка CVSS отсутствует. Требуется проверка аналитика."])
     if vulnerability.canonical_summary:
         lines.extend(["", "Описание источника:", vulnerability.canonical_summary[:1600]])
     if cve and cve.published_at:
@@ -158,6 +167,7 @@ def vulnerability_alert_payload(
 ) -> dict:
     cve = vulnerability.cve
     return {
+        "parse_mode": "MarkdownV2",
         "subject": cve.cve_id if cve else vulnerability.normalization_key,
         "vulnerability_id": str(vulnerability.id),
         "revision": vulnerability.version,
@@ -170,12 +180,18 @@ def vulnerability_alert_payload(
     }
 
 
-async def enqueue_vulnerability_notifications(
-    db: AsyncSession, vulnerability: Vulnerability
-) -> list[Publication]:
-    """Create automatic outbox alerts and moderation items in the ingestion transaction."""
+async def auto_first_enabled(db: AsyncSession) -> bool:
+    return (
+        await db.scalar(
+            select(SystemSetting.value).where(SystemSetting.key == "telegram.auto_first")
+        )
+        is True
+    )
+
+
+async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUID | None = None):
     if not await publishing_globally_enabled(db):
-        return []
+        return
     cve = vulnerability.cve
     raw_score = cve.cvss_score if cve else None
     severity = cvss_severity(raw_score)
@@ -206,13 +222,13 @@ async def enqueue_vulnerability_notifications(
                 .join(TelegramChatSettings, TelegramChatSettings.chat_id == TelegramChat.id)
                 .where(
                     TelegramChat.enabled.is_(True),
+                    TelegramChat.id == target if target else True,
                     TelegramChat.removed_at.is_(None),
                 )
                 .options(selectinload(TelegramChat.settings))
             )
         ).all()
     )
-    created = []
     for chat in chats:
         settings = chat.settings
         if _chat_is_blocked(chat):
@@ -224,16 +240,44 @@ async def enqueue_vulnerability_notifications(
         matching_products = _matching_products(products, settings.vendor_product_filter)
         if settings.vendor_product_filter and not matching_products:
             continue
+        payload = vulnerability_alert_payload(
+            vulnerability, matching_products, source_urls, severity
+        )
+        requires_review = settings.publication_mode == "APPROVAL_REQUIRED" or severity is None
+        yield chat, payload, requires_review
+
+
+async def enqueue_vulnerability_notifications(
+    db: AsyncSession,
+    vulnerability: Vulnerability,
+    *,
+    first_seen: bool = False,
+    target: UUID | None = None,
+    actor: UUID | None = None,
+) -> list[Publication]:
+    created = []
+    automatic = first_seen and await auto_first_enabled(db)
+    async for chat, payload, requires_review in candidates(db, vulnerability, target):
+        if not requires_review and not (target or automatic):
+            continue
+        severity = payload["severity"]
+        raw_score = vulnerability.cve.cvss_score if vulnerability.cve else None
         delivery_key = intelligence_delivery_key(chat.id, vulnerability)
         existing = await db.scalar(
             select(Publication.id).where(Publication.delivery_key == delivery_key)
         )
         if existing is not None:
             continue
-        payload = vulnerability_alert_payload(
-            vulnerability, matching_products, source_urls, severity
+        existing_item = await db.scalar(
+            select(ModerationItem.id).where(
+                ModerationItem.chat_id == chat.id,
+                ModerationItem.vulnerability_id == vulnerability.id,
+                ModerationItem.vulnerability_revision == vulnerability.version,
+                ModerationItem.kind == ALERT_KIND,
+            )
         )
-        requires_review = settings.publication_mode == "APPROVAL_REQUIRED" or severity is None
+        if existing_item is not None:
+            continue
         if requires_review:
             reason_code = (
                 "APPROVAL_REQUIRED"
@@ -242,16 +286,6 @@ async def enqueue_vulnerability_notifications(
                 if raw_score is None
                 else "INVALID_CVSS"
             )
-            existing_item = await db.scalar(
-                select(ModerationItem.id).where(
-                    ModerationItem.chat_id == chat.id,
-                    ModerationItem.vulnerability_id == vulnerability.id,
-                    ModerationItem.vulnerability_revision == vulnerability.version,
-                    ModerationItem.kind == ALERT_KIND,
-                )
-            )
-            if existing_item is not None:
-                continue
             item = ModerationItem(
                 chat_id=chat.id,
                 vulnerability_id=vulnerability.id,
@@ -264,9 +298,9 @@ async def enqueue_vulnerability_notifications(
                 payload=payload,
                 status="PENDING",
             )
-            db.add(item)
             try:
                 async with db.begin_nested():
+                    db.add(item)
                     await db.flush()
             except IntegrityError:
                 continue
@@ -274,14 +308,14 @@ async def enqueue_vulnerability_notifications(
                 ModerationHistory(
                     item_id=item.id,
                     action="SUBMITTED",
-                    actor_user_id=None,
+                    actor_user_id=actor,
                     reason=reason_code,
                 )
             )
             await add_audit(
                 db,
-                actor_user_id=None,
-                actor_type="SYSTEM",
+                actor_user_id=actor,
+                actor_type="USER" if actor else "SYSTEM",
                 action="moderation.intelligence.enqueue",
                 target_type="moderation_item",
                 target_id=str(item.id),
@@ -293,26 +327,29 @@ async def enqueue_vulnerability_notifications(
                 },
             )
             continue
+        payload["automatic_first"] = target is None
         publication = Publication(
             chat_id=chat.id,
             delivery_key=delivery_key,
             kind=ALERT_KIND,
             payload=payload,
             status="PENDING",
-            publication_reason=f"Automatic intelligence alert for revision {vulnerability.version}",
-            requested_by_user_id=None,
+            publication_reason="Manual Telegram post"
+            if actor
+            else f"Automatic intelligence alert for revision {vulnerability.version}",
+            requested_by_user_id=actor,
             attempt_count=0,
         )
-        db.add(publication)
         try:
             async with db.begin_nested():
+                db.add(publication)
                 await db.flush()
         except IntegrityError:
             continue
         await add_audit(
             db,
-            actor_user_id=None,
-            actor_type="SYSTEM",
+            actor_user_id=actor,
+            actor_type="USER" if actor else "SYSTEM",
             action="telegram.intelligence.enqueue",
             target_type="telegram_publication",
             target_id=str(publication.id),
@@ -325,3 +362,65 @@ async def enqueue_vulnerability_notifications(
         )
         created.append(publication)
     return created
+
+
+async def post_options(db, vulnerability_id):
+    record = await db.get(Vulnerability, vulnerability_id)
+    if record is None:
+        raise not_found("Vulnerability")
+    return [
+        {
+            "id": chat.id,
+            "title": chat.title,
+            "telegram_id": str(chat.telegram_chat_id),
+            "review": review,
+            "text": payload["text"],
+            "version": record.version,
+        }
+        async for chat, payload, review in candidates(db, record)
+    ]
+
+
+async def send_post(db, settings, vulnerability_id, chat_id, version, actor, review_only):
+    from app.services.publisher import deliver_publication
+
+    record = await db.scalar(
+        select(Vulnerability).where(Vulnerability.id == vulnerability_id).with_for_update()
+    )
+    if not record:
+        raise not_found("Vulnerability")
+    if record.version != version:
+        raise conflict("STALE_POST", "Карточка изменилась. Откройте её заново.")
+    chat = await get_chat(db, chat_id, for_update=True)
+    await assert_chat_can_receive(db, chat)
+    key = intelligence_delivery_key(chat_id, record)
+    previous = await db.scalar(select(Publication).where(Publication.delivery_key == key))
+    if previous:
+        return {"status": previous.status, "duplicate": True}
+    if (
+        review_only
+        and chat.settings.publication_mode == "AUTOMATIC"
+        and record.cve
+        and cvss_severity(record.cve.cvss_score) is not None
+    ):
+        raise conflict("CHAT_CHANGED", "Изменился режим чата. Откройте предпросмотр заново.")
+    if not settings.telegram_bot_token:
+        raise conflict("BOT_MISSING", "Не настроен токен бота Telegram.")
+    queued = await enqueue_vulnerability_notifications(db, record, target=chat_id, actor=actor)
+    if queued:
+        publication_id = queued[0].id
+        await db.commit()
+        result = await deliver_publication(db, settings, publication_id)
+        return {"status": result.status}
+    status = await db.scalar(
+        select(ModerationItem.status).where(
+            ModerationItem.chat_id == chat_id,
+            ModerationItem.vulnerability_id == record.id,
+            ModerationItem.vulnerability_revision == version,
+            ModerationItem.kind == ALERT_KIND,
+        )
+    )
+    if status:
+        await db.commit()
+        return {"status": "REVIEW" if status == "PENDING" else status}
+    raise conflict("CHAT_FILTER", "Запись не соответствует фильтрам чата.")

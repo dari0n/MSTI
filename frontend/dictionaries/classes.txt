@@ -1,0 +1,22 @@
+XSS
+Stored XSS
+Reflected XSS
+DOM XSS
+RCE
+SSRF
+CSRF
+SQL Injection
+XXE
+LFI
+Path Traversal
+Open Redirect
+Authentication Bypass
+Privilege Escalation
+Denial of Service
+Buffer Overflow
+Use After Free
+Information Disclosure
+Phishing
+Spoofing
+Deserialization
+Remote Code Execution

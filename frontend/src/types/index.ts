@@ -174,6 +174,7 @@ export interface DashboardSummary {
 export interface Settings {
   values: {
     'telegram.publishing_enabled': boolean
+    'telegram.auto_first': boolean
     'system.timezone': string
     'news.language': string
   }
@@ -310,6 +311,7 @@ export interface VersionRange {
 }
 
 export interface VulnerabilityDetail extends Vulnerability {
+  version: number
   affected_products: Array<{
     vendor: string
     product: string

@@ -19,8 +19,8 @@ class FakeBot:
     def __init__(self):
         self.calls = []
 
-    async def send_message(self, chat_id, text):
-        self.calls.append({"chat_id": chat_id, "text": text})
+    async def send_message(self, chat_id, text, **options):
+        self.calls.append({"chat_id": chat_id, "text": text, **options})
         return SimpleNamespace(message_id=9901)
 
 
@@ -175,7 +175,7 @@ async def test_missing_cvss_requires_explicit_approval_even_for_automatic_chat(a
         assert item is not None
         assert item.reason_code == "MISSING_CVSS"
         assert item.severity is None
-        assert "severity не назначался автоматически" in item.payload["text"]
+        assert "Требуется проверка аналитика" in item.payload["text"]
 
         approved = await approve_moderation_item(
             db,
@@ -196,7 +196,8 @@ async def test_missing_cvss_requires_explicit_approval_even_for_automatic_chat(a
 
 async def test_reject_never_creates_publication(app, client, admin_auth):
     async with app.state.sessionmaker() as db:
-        db.add(_chat(-100303))
+        chat = _chat(-100303)
+        db.add(chat)
         await _ingest(db, "CVE-2099-1003", 7.5)
         await db.commit()
         item_id = (await db.scalar(select(ModerationItem))).id
@@ -211,6 +212,14 @@ async def test_reject_never_creates_publication(app, client, admin_auth):
     assert response.json()["publication_id"] is None
 
     async with app.state.sessionmaker() as db:
+        item = await db.get(ModerationItem, item_id)
+        target = await db.get(TelegramChat, item.chat_id)
+        target.settings.publication_mode = "AUTOMATIC"
+        await db.commit()
+        url = f"/api/v1/vulnerabilities/{item.vulnerability_id}/telegram"
+        url += f"?chat_id={item.chat_id}&version={item.vulnerability_revision}"
+        result = await client.post(url, headers=admin_auth)
+        assert result.json() == {"status": "REJECTED"}
         assert await db.scalar(select(func.count(Publication.id))) == 0
     response = await client.post(
         f"/api/v1/moderation/{item_id}/reject",

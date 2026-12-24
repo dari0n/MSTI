@@ -357,7 +357,8 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
             vulnerability.normalization_key = record.cve_id
             vulnerability.record_type = "CVE"
             vulnerability.cve = CVERecord(cve_id=record.cve_id)
-    if vulnerability is None:
+    first_seen = vulnerability is None
+    if first_seen:
         vulnerability = Vulnerability(
             record_type="CVE" if record.cve_id else "ADVISORY",
             normalization_key=normalization_key,
@@ -487,7 +488,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     if changed:
         from app.services.intelligence_publications import enqueue_vulnerability_notifications
 
-        await enqueue_vulnerability_notifications(db, vulnerability)
+        await enqueue_vulnerability_notifications(db, vulnerability, first_seen=first_seen)
     return created, changed and not created
 
 
@@ -730,6 +731,7 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
     if vulnerability is None:
         raise not_found("Vulnerability not found")
     output = await vulnerability_to_out(db, vulnerability)
+    output["version"] = vulnerability.version
     output["tags"] = (await tag_service.tags_for(db, [vulnerability.id])).get(vulnerability.id, [])
     products = await db.execute(
         select(AffectedProduct)

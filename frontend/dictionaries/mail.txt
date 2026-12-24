@@ -1,0 +1,19 @@
+Exchange Server
+Exchange Online
+Outlook
+OWA
+Outlook Web App
+Postfix
+Exim
+Dovecot
+Zimbra Collaboration
+Thunderbird
+Roundcube
+Sendmail
+OpenSMTPD
+Rspamd
+SpamAssassin
+MailEnable
+Mail Gateway
+Microsoft 365
+Barracuda Email Security Gateway

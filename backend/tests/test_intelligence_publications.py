@@ -1,11 +1,13 @@
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import func, select
 
 from app.connectors.builtin import NormalizedRecord
 from app.models.base import utcnow
 from app.models.intelligence import Source, Vulnerability
+from app.models.system import SystemSetting
 from app.models.telegram import Publication, TelegramChat, TelegramChatSettings
 from app.services.intelligence import ingest_record
 from app.services.intelligence_publications import (
@@ -15,12 +17,19 @@ from app.services.intelligence_publications import (
 from app.services.publisher import deliver_publication
 
 
+@pytest.fixture(autouse=True)
+async def automatic_mode(app):
+    async with app.state.sessionmaker() as db:
+        db.add(SystemSetting(key="telegram.auto_first", value=True))
+        await db.commit()
+
+
 class FakeBot:
     def __init__(self):
         self.calls = []
 
-    async def send_message(self, chat_id, text):
-        self.calls.append({"chat_id": chat_id, "text": text})
+    async def send_message(self, chat_id, text, **options):
+        self.calls.append({"chat_id": chat_id, "text": text, **options})
         return SimpleNamespace(message_id=778)
 
 
@@ -222,7 +231,10 @@ async def test_new_revision_has_new_delivery_key(app):
         assert len(await enqueue_vulnerability_notifications(db, vulnerability)) == 0
         initial_version = vulnerability.version
         vulnerability.version += 1
-        created = await enqueue_vulnerability_notifications(db, vulnerability)
+        assert not await enqueue_vulnerability_notifications(db, vulnerability)
+        created = await enqueue_vulnerability_notifications(
+            db, vulnerability, target=chat.id, actor=app.state.test_admin["id"]
+        )
         assert len(created) == 1
         assert created[0].delivery_key.endswith(f":{initial_version + 1}:VULNERABILITY_ALERT")
         assert await enqueue_vulnerability_notifications(db, vulnerability) == []
@@ -268,3 +280,53 @@ async def test_category_and_vendor_only_filters(app):
         assert vendor_publication.payload["matched_products"] == [
             {"vendor": "Microsoft", "product": "Exchange Server"}
         ]
+
+
+async def test_manual_post_and_toggle(app, client, admin_auth, monkeypatch):
+    from app.services import publisher
+
+    bot = FakeBot()
+
+    async def fake_send(self, **kwargs):
+        return await bot.send_message(**kwargs)
+
+    monkeypatch.setattr(publisher.Bot, "send_message", fake_send)
+
+    async def toggle(enabled):
+        res = await client.patch(
+            "/api/v1/settings",
+            json={"values": {"telegram.auto_first": enabled}, "reason": "test switch"},
+            headers=admin_auth,
+        )
+        assert res.status_code == 200
+
+    await toggle(False)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-100333, "Engineering", [])
+        db.add(chat)
+        record = await _ingest(db, "CVE-2099-0031", 8, [], summary="a_b [unsafe](x)!")
+        await db.commit()
+        assert not await db.scalar(select(Publication))
+        path = f"/api/v1/vulnerabilities/{record.id}/telegram"
+        options = (await client.get(path)).json()
+        assert options[0]["title"] == "Engineering"
+        url = path + f"?chat_id={chat.id}&version="
+        assert (await client.post(url + "999", headers=admin_auth)).status_code == 409
+        url += str(record.version)
+        assert (await client.post(url)).status_code == 403
+        assert (await client.post(url, headers=admin_auth)).json() == {"status": "SENT"}
+        assert (await client.post(url, headers=admin_auth)).json()["duplicate"]
+        assert len(bot.calls) == 1
+        assert bot.calls[0]["parse_mode"] == "MarkdownV2"
+        assert r"a\_b \[unsafe\]\(x\)\!" in bot.calls[0]["text"]
+        await toggle(True)
+        await _ingest(db, "CVE-2099-0031", 8, [], summary="updated")
+        await _ingest(db, "CVE-2099-0032", 8, [])
+        await db.commit()
+        assert await db.scalar(select(func.count(Publication.id))) == 2
+        pending = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
+        await toggle(False)
+        assert (
+            await deliver_publication(db, app.state.settings, pending.id, bot=bot)
+        ).status == "BLOCKED"
+        assert len(bot.calls) == 1

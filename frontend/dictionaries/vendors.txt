@@ -1,0 +1,25 @@
+Microsoft
+Cisco
+Fortinet
+Palo Alto Networks
+Broadcom
+VMware
+Oracle
+Apple
+Google
+Mozilla
+Red Hat
+Canonical
+Apache
+Zimbra
+Atlassian
+Ivanti
+Citrix
+Barracuda
+Mimecast
+Proofpoint
+Sophos
+Trend Micro
+Kaspersky
+Positive Technologies
+BI.ZONE

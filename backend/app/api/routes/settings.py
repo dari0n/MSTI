@@ -16,11 +16,13 @@ SettingsRead = Annotated[AuthContext, Depends(require_permission(permissions.SET
 SettingsWrite = Annotated[AuthContext, Depends(require_permission(permissions.SETTINGS_WRITE))]
 
 ALLOWED_SETTINGS = {
+    "telegram.auto_first": bool,
     "telegram.publishing_enabled": bool,
     "system.timezone": str,
     "news.language": str,
 }
 DEFAULTS = {
+    "telegram.auto_first": False,
     "telegram.publishing_enabled": True,
     "system.timezone": "Europe/Amsterdam",
     "news.language": "ru",

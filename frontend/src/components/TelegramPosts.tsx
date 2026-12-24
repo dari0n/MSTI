@@ -1,0 +1,121 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { Send } from 'lucide-react'
+import { useAuth } from '@/hooks/useAuth'
+import { api, errorMessage } from '@/lib/api'
+import type { Settings } from '@/types'
+import { Button } from '@/components/ui/button'
+
+export function AutoPosts() {
+  const permissions = useAuth().user?.permissions
+  const canRead = permissions?.includes('settings:read')
+  const [settings, setSettings] = useState<Settings>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!canRead) return
+    let live = true
+    api.get<Settings>('/settings').then(data => { if (live) setSettings(data) })
+      .catch(err => { if (live) setError(errorMessage(err)) })
+    return () => { live = false }
+  }, [canRead])
+  if (!canRead) return null
+  const enabled = !!settings?.values['telegram.auto_first']
+  const stopped = settings && !settings.values['telegram.publishing_enabled']
+  const missing = settings && !settings.secret_metadata.telegram_bot_token.is_configured
+  async function toggle() {
+    setBusy(true)
+    setError('')
+    try {
+      setSettings(await api.patch<Settings>('/settings', {
+        values: { 'telegram.auto_first': !enabled },
+        reason: enabled ? 'Остановка автопубликации новых карточек' : 'Запуск автопубликации новых карточек',
+      }))
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  return <section className="panel space-y-3 p-4">
+    <button type="button" role="switch" aria-checked={enabled} aria-label="Автопубликация в Telegram"
+      className="flex min-h-16 w-full items-center gap-3 rounded-lg border bg-secondary/40 px-4 py-3 text-left text-sm font-semibold hover:border-primary disabled:opacity-60 aria-checked:border-primary/50 aria-checked:bg-primary/10"
+      disabled={!settings || busy || !permissions?.includes('settings:write') || (!enabled && (stopped || missing))}
+      onClick={toggle}>
+      <Send size={20} className="shrink-0 text-primary" />Автопубликация в Telegram
+      <span className="ml-auto text-xs">{busy || !settings ? '…' : enabled ? 'ВКЛ' : 'ВЫКЛ'}</span>
+      <span className={'w-12 shrink-0 rounded-full p-1 ' + (enabled ? 'bg-primary' : 'bg-muted-foreground')}>
+        <span className={'block h-5 w-5 rounded-full bg-background transition-transform ' + (enabled ? 'translate-x-5' : '')} />
+      </span>
+    </button>
+    <p className="text-xs leading-5 text-muted-foreground">Только при первом появлении записи. Посты уйдут в разрешённые автоматические чаты по их фильтрам. Без оценки CVSS требуется согласование.</p>
+    {stopped && <p className="text-xs">Отправка остановлена в настройках Telegram.</p>}
+    {missing && <p className="text-xs">Сначала подключите токен Telegram-бота.</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>
+}
+
+type Destination = { id: string; title: string; telegram_id: string; review: boolean; text: string; version: number }
+const statuses: Record<string,string> = {
+  SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
+  BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
+  RETRY_SCHEDULED: 'Назначена повторная попытка', FAILED: 'Не удалось отправить. Проверьте историю доставки.',
+}
+
+export function TelegramPost({ id, version }: { id: string; version: number }) {
+  const allowed = useAuth().user?.permissions.includes('telegram:write')
+  const [options, setOptions] = useState<Destination[]>()
+  const [selected, setSelected] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const path = '/vulnerabilities/' + id + '/telegram'
+  const chat = options?.find(item => item.id === selected)
+  useEffect(() => {
+    if (!allowed) return
+    let live = true
+    api.get<Destination[]>(path).then(data => {
+      if (!live) return
+      if (data.some(item => item.version !== version)) throw new Error('Карточка изменилась. Откройте её заново.')
+      setOptions(data)
+      setSelected(data.length === 1 ? data[0].id : '')
+    }).catch(err => { if (live) setError(errorMessage(err)) })
+    return () => { live = false }
+  }, [allowed, path, version, attempt])
+  if (!allowed) return null
+  async function send() {
+    if (!chat) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review)
+      setStatus((statuses[result.status] ?? result.status) + (result.duplicate ? ' · повтор не создавался' : ''))
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  return <section className="space-y-3 border-t pt-4 text-sm">
+    <h3 className="flex items-center gap-2 font-semibold"><Send size={15} />Пост в Telegram</h3>
+    {!options && !error && <p role="status">Подготовка поста…</p>}
+    {(!options?.length && (options || error)) && <Button variant="outline" onClick={() => {
+      setError('')
+      setOptions(undefined)
+      setAttempt(n => n + 1)
+    }}>Обновить список чатов</Button>}
+    {options?.length === 0 && <p>Нет подходящих чатов. Проверьте глобальную отправку, разрешения чатов и фильтры.</p>}
+    {!!options?.length && <select disabled={busy} aria-label="Чат Telegram" className="w-full rounded-md border bg-card p-2"
+      value={selected} onChange={e => { setSelected(e.target.value); setStatus(''); setError('') }}>
+      <option value="">Выберите чат Telegram</option>
+      {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
+    </select>}
+    {chat && <>
+      <details>
+        <summary className="cursor-pointer text-xs text-primary">Предпросмотр · MarkdownV2</summary>
+        <div className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/40 p-4 text-xs leading-5 first-line:font-bold">{chat.text}</div>
+      </details>
+      <Button className="w-full" disabled={busy || !!status} onClick={send}>
+        {busy ? 'Обработка…' : chat.review ? 'На модерацию' : 'Отправить пост'}
+      </Button>
+    </>}
+    {status && <p role="status">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>
+}

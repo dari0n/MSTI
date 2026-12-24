@@ -38,6 +38,7 @@ from app.services.intelligence import (
     sync_source,
     update_source,
 )
+from app.services.intelligence_publications import post_options, send_post
 from app.services.timeline import get_timeline
 
 router = APIRouter(tags=["Intelligence"])
@@ -207,3 +208,29 @@ async def vulnerability_timeline(
     limit: int = Query(default=10, ge=1, le=30),
 ):
     return await get_timeline(db, vulnerability_id, context.user.id, offset, limit)
+
+
+TelegramWrite = Annotated[CurrentAuth, Depends(require_permission(permissions.TELEGRAM_WRITE))]
+
+
+@router.get("/vulnerabilities/{vulnerability_id}/telegram")
+async def preview_post(
+    vulnerability_id: UUID, db: DB, _: VulnerabilityRead, context: TelegramWrite
+):
+    return await post_options(db, vulnerability_id)
+
+
+@router.post("/vulnerabilities/{vulnerability_id}/telegram")
+async def publish_post(
+    vulnerability_id: UUID,
+    chat_id: UUID,
+    version: Annotated[int, Query(ge=1)],
+    request: Request,
+    db: DB,
+    _: VulnerabilityRead,
+    context: TelegramWrite,
+    review_only: bool = False,
+):
+    return await send_post(
+        db, settings(request), vulnerability_id, chat_id, version, context.user.id, review_only
+    )

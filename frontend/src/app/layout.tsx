@@ -1,3 +1,4 @@
+import { Suggestions } from "@/components/Suggestions"
 import type { Metadata, Viewport } from 'next'
 import '@fontsource/manrope/400.css'
 import '@fontsource/manrope/500.css'
@@ -15,5 +16,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0d1014' }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="ru"><body><AuthProvider>{children}</AuthProvider><Toaster theme="dark" position="bottom-right" closeButton /></body></html>
+  return <html lang="ru"><body><Suggestions /><AuthProvider>{children}</AuthProvider><Toaster theme="dark" position="bottom-right" closeButton /></body></html>
 }

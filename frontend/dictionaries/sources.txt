@@ -1,0 +1,21 @@
+CVE
+CVSS
+CWE
+CPE
+NVD
+NVD CVE
+CISA KEV
+CVE.org
+GitHub Advisory
+GHSA
+OSV
+Red Hat Security
+RHSA
+STIX 2.1
+Microsoft Security Response Center
+MSRC
+CERT
+RSS
+Atom
+Бюллетень
+Отчёт

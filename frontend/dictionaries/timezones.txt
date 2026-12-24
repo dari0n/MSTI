@@ -1,0 +1,14 @@
+Europe/Moscow
+Europe/Amsterdam
+Europe/London
+Europe/Berlin
+Europe/Kaliningrad
+Europe/Samara
+Asia/Yekaterinburg
+Asia/Novosibirsk
+Asia/Irkutsk
+Asia/Vladivostok
+Asia/Dubai
+America/New_York
+America/Los_Angeles
+UTC

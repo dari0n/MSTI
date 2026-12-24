@@ -170,6 +170,7 @@ class TagOut(BaseModel):
 
 
 class VulnerabilityDetailOut(VulnerabilityOut):
+    version: int
     tags: list[TagOut] = Field(default_factory=list)
     affected_products: list[AffectedProductOut]
     snapshots_count: int

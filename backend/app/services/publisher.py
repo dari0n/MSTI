@@ -9,6 +9,7 @@ from aiogram.exceptions import (
     TelegramNetworkError,
     TelegramRetryAfter,
 )
+from aiogram.utils.text_decorations import markdown_decoration as md_decoration
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -19,8 +20,29 @@ from app.models.base import utcnow
 from app.models.system import Operation
 from app.models.telegram import Publication, PublicationHistory, TelegramChat
 from app.services.chats import publishing_globally_enabled
+from app.services.intelligence_publications import auto_first_enabled
 
 logger = get_logger(__name__)
+
+
+def format_telegram_post(text: str) -> str:
+    lines = []
+    for index, line in enumerate(text.split("\n")):
+        label, separator, value = line.partition(":")
+        if index == 0:
+            lines.append(md_decoration.bold(md_decoration.quote(line)))
+        elif separator and label in {
+            "Продукты",
+            "Затронутые версии",
+            "Официальный CVSS",
+            "Описание источника",
+            "Дата публикации",
+            "Источники",
+        }:
+            lines.append(md_decoration.bold(label + ":") + md_decoration.quote(value))
+        else:
+            lines.append(md_decoration.quote(line))
+    return "\n".join(lines)
 
 
 def _redact(message: str, token: str | None) -> str:
@@ -60,12 +82,22 @@ async def deliver_publication(
         select(Publication)
         .where(Publication.id == publication_id)
         .options(selectinload(Publication.chat))
+        .execution_options(populate_existing=True)
         .with_for_update()
     )
     publication = result.scalar_one()
+    if publication.status == "SENT":
+        return publication
     chat = publication.chat
     globally_enabled = await publishing_globally_enabled(db)
     blocked_reason = _block_reason(chat, globally_enabled)
+    if (
+        publication.kind == "VULNERABILITY_ALERT"
+        and publication.requested_by_user_id is None
+        and publication.payload.get("automatic_first")
+        and (not await auto_first_enabled(db) or chat.settings.publication_mode != "AUTOMATIC")
+    ):
+        blocked_reason = "Automatic publishing disabled"
     if blocked_reason:
         publication.status = "BLOCKED"
         publication.last_error = blocked_reason
@@ -86,8 +118,6 @@ async def deliver_publication(
         )
         return publication
 
-    if publication.status == "SENT":
-        return publication
     if publication.attempt_count >= settings.publisher_max_attempts:
         publication.status = "FAILED"
         await _finish_operation(db, publication, "FAILED", "Maximum delivery attempts exceeded")
@@ -110,10 +140,12 @@ async def deliver_publication(
             raise RuntimeError("MAILSEC_TELEGRAM_BOT_TOKEN is not configured")
         if active_bot is None:
             active_bot = Bot(token=settings.telegram_bot_token)
-        message = await active_bot.send_message(
-            chat_id=chat.telegram_chat_id,
-            text=publication.payload["text"],
-        )
+        text = publication.payload["text"]
+        options = {}
+        if publication.payload.get("parse_mode") == "MarkdownV2":
+            text = format_telegram_post(text)
+            options["parse_mode"] = "MarkdownV2"
+        message = await active_bot.send_message(chat_id=chat.telegram_chat_id, text=text, **options)
         publication.status = "SENT"
         publication.telegram_message_id = message.message_id
         publication.sent_at = utcnow()

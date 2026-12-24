@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, CheckCircle2, CircleAlert, ClipboardCheck, Clock3, RefreshCw, Send, ShieldCheck } from 'lucide-react'
 import CollectionPanel from '@/components/CollectionPanel'
+import { AutoPosts } from '@/components/TelegramPosts'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -40,6 +41,7 @@ export default function Dashboard() {
   ]
 
   return <div className="space-y-6">
+    <AutoPosts key={revision} />
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">Публикации и чаты · за всё время</div>
       <Button variant="outline" size="sm" onClick={() => { setRevision(n => n + 1); void load() }} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Обновить</Button>

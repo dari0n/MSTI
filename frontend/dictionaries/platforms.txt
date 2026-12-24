@@ -1,0 +1,24 @@
+Windows Server
+Windows 11
+Linux
+Ubuntu
+Debian
+Red Hat Enterprise Linux
+macOS
+Android
+iOS
+Active Directory
+SharePoint
+OpenSSH
+OpenSSL
+Apache HTTP Server
+Apache Tomcat
+nginx
+Docker
+Kubernetes
+GitLab
+Jenkins
+Confluence
+FortiOS
+PAN-OS
+VMware vCenter
