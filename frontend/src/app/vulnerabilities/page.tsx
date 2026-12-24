@@ -1,10 +1,12 @@
+import { parseView } from '@/lib/feed'
 import { ProtectedPage } from '@/components/ProtectedPage'
 import VulnerabilitiesPage from '@/views/VulnerabilitiesPage'
 
 export default async function Page({ searchParams }: {
-  searchParams: Promise<{ q?: string | string[] }>
+  searchParams: Promise<{ q?: string | string[]; view?: string | string[] }>
 }) {
-  const { q } = await searchParams
+  const { q, view } = await searchParams
+  const mode = parseView(view)
   const query = typeof q === 'string' ? q.trim().slice(0, 200) : ''
-  return <ProtectedPage><VulnerabilitiesPage key={query} initialQuery={query} /></ProtectedPage>
+  return <ProtectedPage><VulnerabilitiesPage key={mode + ":" + query} view={mode} initialQuery={query} /></ProtectedPage>
 }

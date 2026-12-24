@@ -20,3 +20,16 @@ test('permissions and matching', () => {
   assert.equal(sectionAt('/sources/123')?.to, '/sources')
   assert.equal(sectionAt('/sources-old'), undefined)
 })
+
+test('saved feed retains search and rejects unknown views', async () => {
+  const { feedUrl, parseView } = await import('../src/lib/feed.ts')
+  assert.equal(parseView('constructor'), 'all')
+  assert.equal(parseView(['favorites']), 'all')
+  assert.equal(feedUrl('all',''), '/vulnerabilities')
+  for (const view of ['changed','favorites']) {
+    const url = new URL(feedUrl(view,' A & B '), 'https://example.org')
+    assert.equal(parseView(url.searchParams.get('view')),view)
+    assert.equal(url.searchParams.get('q'),'A & B')
+    assert.equal(feedUrl(view,''), '/vulnerabilities?view=' + view)
+  }
+})

@@ -17,6 +17,7 @@ from app.models.intelligence import (
     AffectedProduct,
     AffectedVersionRange,
     CVERecord,
+    Favorite,
     Source,
     SourceFetchHistory,
     SourceHealth,
@@ -612,30 +613,48 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
     return len(due)
 
 
-async def list_vulnerabilities(db: AsyncSession, limit: int, offset: int, query: str | None):
+async def list_vulnerabilities(
+    db: AsyncSession, limit: int, offset: int, query: str | None, user_id: UUID, view: str
+):
+    seen = (
+        select(Favorite.seen_version)
+        .where(Favorite.user_id == user_id, Favorite.vulnerability_id == Vulnerability.id)
+        .scalar_subquery()
+    )
     filters = []
+    if view == "favorites":
+        filters.append(seen.is_not(None))
+    elif view == "changed":
+        filters.append(seen < Vulnerability.version)
     if query:
         pattern = f"%{query.strip()}%"
         filters.append(
             or_(
                 Vulnerability.title.ilike(pattern),
+                Vulnerability.normalization_key.ilike(pattern),
                 Vulnerability.canonical_summary.ilike(pattern),
                 CVERecord.cve_id.ilike(pattern),
             )
         )
     statement = (
-        select(Vulnerability)
+        select(Vulnerability, seen)
         .outerjoin(Vulnerability.cve)
         .where(*filters)
-        .order_by(Vulnerability.last_seen_at.desc())
+        .order_by(Vulnerability.last_seen_at.desc(), Vulnerability.id)
         .offset(offset)
         .limit(limit)
     )
     result = await db.execute(statement)
-    vulnerabilities = list(result.scalars().unique())
+    vulnerabilities = result.unique().all()
     output = []
-    for vulnerability in vulnerabilities:
-        output.append(await vulnerability_to_out(db, vulnerability))
+    for vulnerability, prior in vulnerabilities:
+        item = await vulnerability_to_out(db, vulnerability)
+        item.update(
+            version=vulnerability.version,
+            favorite=prior is not None,
+            changed=prior is not None and prior < vulnerability.version,
+        )
+        output.append(item)
     total = await db.scalar(
         select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
     )

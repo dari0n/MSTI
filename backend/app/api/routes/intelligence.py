@@ -19,6 +19,7 @@ from app.schemas.intelligence import (
     VulnerabilityDetailOut,
 )
 from app.services.collection_report import collection_report
+from app.services.favorites import set_favorite
 from app.services.intelligence import (
     create_source,
     delete_source,
@@ -136,13 +137,26 @@ async def affected_products_list(db: DB, _: VulnerabilityRead):
 @router.get("/vulnerabilities")
 async def vulnerabilities_list(
     db: DB,
-    _: VulnerabilityRead,
+    context: VulnerabilityRead,
+    view: Literal["all", "favorites", "changed"] = "all",
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=200),
 ):
-    items, total = await list_vulnerabilities(db, limit, offset, q)
+    items, total = await list_vulnerabilities(db, limit, offset, q, context.user.id, view)
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.put("/vulnerabilities/{vulnerability_id}/favorite")
+async def save_favorite(
+    vulnerability_id: UUID, version: Annotated[int, Query(ge=1)], db: DB, context: VulnerabilityRead
+):
+    return await set_favorite(db, context.user.id, vulnerability_id, version)
+
+
+@router.delete("/vulnerabilities/{vulnerability_id}/favorite")
+async def remove_favorite(vulnerability_id: UUID, db: DB, context: VulnerabilityRead):
+    return await set_favorite(db, context.user.id, vulnerability_id, None)
 
 
 @router.get("/vulnerabilities/{vulnerability_id}", response_model=VulnerabilityDetailOut)

@@ -1,17 +1,21 @@
 'use client'
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import Link from 'next/link'
+import { toast } from 'sonner'
+import { feedUrl, views, type FeedView } from '@/lib/feed'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowRight, Bug, ExternalLink, LoaderCircle, Search } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bug, ExternalLink, LoaderCircle, Search, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatDate } from '@/components/StatusBadge'
-import { api, errorMessage } from '@/lib/api'
+import { api, errorMessage, request } from '@/lib/api'
 import type { VersionRange, Vulnerability, VulnerabilityDetail } from '@/types'
 
-interface Feed { items: Vulnerability[]; total: number; limit: number; offset: number }
+type Entry = Vulnerability & { favorite: boolean; changed: boolean; version: number }
+interface Feed { items: Entry[]; total: number; limit: number; offset: number }
 
 function formatVersionRange(range: VersionRange) {
   const parts: string[] = []
@@ -35,7 +39,7 @@ function severity(score: number | null) {
   return { label: score.toFixed(1), style: 'bg-primary/10 text-primary' }
 }
 
-export default function VulnerabilitiesPage({ initialQuery = '' }: { initialQuery?: string }) {
+export default function VulnerabilitiesPage({ initialQuery = '', view = 'all' }: { initialQuery?: string; view?: FeedView }) {
   const [feed, setFeed] = useState<Feed>({ items: [], total: 0, limit: 50, offset: 0 })
   const [query, setQuery] = useState(initialQuery)
   const search = initialQuery
@@ -43,24 +47,41 @@ export default function VulnerabilitiesPage({ initialQuery = '' }: { initialQuer
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [detail, setDetail] = useState<VulnerabilityDetail | null>(null)
+  const [saving, setSaving] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
 
   const load = useCallback(async (offset = 0) => {
     setLoading(true); setError('')
     try {
-      const params = new URLSearchParams({ limit: '50', offset: String(offset) })
+      const params = new URLSearchParams({ view, limit: '50', offset: String(offset) })
       if (search) params.set('q', search)
       setFeed(await api.get<Feed>(`/vulnerabilities?${params}`))
     } catch (err) { setError(errorMessage(err)) }
     finally { setLoading(false) }
-  }, [search])
+  }, [search, view])
   useEffect(() => { void load() }, [load])
 
   function submit(event: FormEvent) {
     event.preventDefault()
     const value = query.trim()
     if (value === search) { void load(0); return }
-    router.push(value ? '/vulnerabilities?q=' + encodeURIComponent(value) : '/vulnerabilities')
+    router.push(feedUrl(view, value))
+  }
+
+  async function favorite(item: Entry, save: boolean) {
+    setSaving(true)
+    try {
+      const path = '/vulnerabilities/' + item.id + '/favorite'
+      if (save) await request(path + '?version=' + item.version, { method: 'PUT' })
+      else await request(path, { method: 'DELETE' })
+      const leaves = (view === 'favorites' && !save) || view === 'changed'
+      const previous = leaves && feed.items.length === 1
+      await load(previous ? Math.max(0, feed.offset - feed.limit) : feed.offset)
+      toast.success(!save ? 'Убрано из избранного' : item.favorite ? 'Версия отмечена как проверенная' : 'Добавлено в избранное')
+    } catch (err) {
+      toast.error(errorMessage(err))
+      await load(feed.offset)
+    } finally { setSaving(false) }
   }
 
   async function openDetail(item: Vulnerability) {
@@ -71,11 +92,25 @@ export default function VulnerabilitiesPage({ initialQuery = '' }: { initialQuer
   }
 
   return <div className="space-y-5">
+    <nav aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
+      {(Object.keys(views) as FeedView[]).map(mode =>
+        <Link key={mode} aria-current={view === mode ? 'page' : undefined}
+          className="flex items-center gap-1.5 rounded-md px-3 py-2 text-xs text-muted-foreground hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary"
+          href={feedUrl(mode, search)}>{mode === 'favorites' && <Star size={14} />}{views[mode]}</Link>)}
+    </nav>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><form onSubmit={submit} className="flex flex-1 gap-2 sm:max-w-xl"><div className="relative flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input maxLength={200} aria-label="Поиск уязвимостей" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CVE ID или текст описания" className="h-10 bg-card pl-9 text-xs" /></div><Button type="submit" variant="outline">Найти</Button></form><div className="text-xs text-muted-foreground">Всего записей · <span className="mono text-foreground">{feed.total}</span></div></div>
     {error && <div role="alert" className="panel border-destructive/40 p-4 text-sm text-[#f3a49e]">{error}<Button size="sm" variant="outline" className="ml-4" onClick={() => load(feed.offset)}>Повторить</Button></div>}
     <section className="panel overflow-hidden">
       <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 text-xs text-muted-foreground">Откройте запись, чтобы увидеть версии и ссылки на источники</p></div><Bug className="h-4 w-4 text-muted-foreground" /></div>
-      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search ? 'Уязвимости не найдены' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{search ? 'Измените поисковый запрос.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push('/vulnerabilities') }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="px-5 py-3 font-medium">CVE / GHSA / описание</th><th className="px-5 py-3 font-medium">CVSS</th><th className="px-5 py-3 font-medium">Источники</th><th className="px-5 py-3 font-medium">Опубликовано</th><th className="px-5 py-3 font-medium">Обнаружено</th><th className="px-5 py-3 text-right font-medium">Карточка</th></tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const score = severity(item.cvss_score); return <tr key={item.id} className="hover:bg-secondary/30"><td className="max-w-xl px-5 py-4"><button type="button" onClick={() => openDetail(item)} className="mono text-left text-sm font-semibold text-primary hover:underline">{item.cve_id || item.advisory_id}</button><p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{item.canonical_summary || item.title}</p></td><td className="px-5 py-4"><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.published_at)}</td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.first_seen_at)}</td><td className="px-5 py-4 text-right"><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></td></tr>})}</tbody></table></div>}
+      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '')) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="px-5 py-3 font-medium">CVE / GHSA / описание</th><th className="px-5 py-3 font-medium">CVSS</th><th className="px-5 py-3 font-medium">Источники</th><th className="px-5 py-3 font-medium">Опубликовано</th><th className="px-5 py-3 font-medium">Обнаружено</th><th className="px-5 py-3 text-right font-medium">Карточка</th></tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const score = severity(item.cvss_score); return <tr key={item.id} className="hover:bg-secondary/30"><td className="max-w-xl px-5 py-4"><div className="flex items-center gap-2">
+        <button type="button" aria-pressed={item.favorite} disabled={saving || loading}
+          aria-label={`${item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'} ${item.cve_id || item.advisory_id}`}
+          title={item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'}
+          onClick={() => favorite(item, !item.favorite)} className="table-button shrink-0">
+          <Star size={17} className={item.favorite ? 'fill-current text-amber-300' : ''} />
+        </button><button type="button" onClick={() => openDetail(item)} className="mono text-left text-sm font-semibold text-primary hover:underline">{item.cve_id || item.advisory_id}</button>
+        {item.changed && <span className="rounded bg-amber-400/10 px-2 py-1 text-amber-300">Обновлено</span>}</div>
+        {item.changed && <button type="button" disabled={saving || loading} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}<p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{item.canonical_summary || item.title}</p></td><td className="px-5 py-4"><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.published_at)}</td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.first_seen_at)}</td><td className="px-5 py-4 text-right"><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></td></tr>})}</tbody></table></div>}
       {feed.total > feed.limit && <div className="flex items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
     </section>
     {detailLoading && <div className="fixed bottom-5 right-5 rounded-md border border-border bg-card p-3 shadow-lg"><LoaderCircle className="h-5 w-5 animate-spin text-primary" /></div>}

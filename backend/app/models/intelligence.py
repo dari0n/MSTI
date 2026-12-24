@@ -214,3 +214,15 @@ class AffectedVersionRange(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     all_versions: Mapped[bool] = mapped_column(Boolean, default=False)
     identity_hash: Mapped[str] = mapped_column(String(64))
     affected_product: Mapped[AffectedProduct] = relationship(back_populates="version_ranges")
+
+
+class Favorite(Base):
+    __tablename__ = "vulnerability_favorites"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    vulnerability_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("vulnerabilities.id", ondelete="CASCADE"), primary_key=True
+    )
+    seen_version: Mapped[int] = mapped_column(Integer)
