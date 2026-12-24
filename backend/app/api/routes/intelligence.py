@@ -16,8 +16,11 @@ from app.schemas.intelligence import (
     SourceOut,
     SourceUpdate,
     SyncResult,
+    TagInput,
+    TagOut,
     VulnerabilityDetailOut,
 )
+from app.services import tags as tag_service
 from app.services.collection_report import collection_report
 from app.services.favorites import set_favorite
 from app.services.intelligence import (
@@ -135,16 +138,36 @@ async def affected_products_list(db: DB, _: VulnerabilityRead):
     return await list_affected_product_identities(db)
 
 
+@router.get("/vulnerability-tags")
+async def tags_catalog(db: DB, _: VulnerabilityRead, q: str = Query("", max_length=120)):
+    return await tag_service.catalog(db, q)
+
+
+@router.post("/vulnerabilities/{vulnerability_id}/tags", response_model=list[TagOut])
+async def add_tag(
+    vulnerability_id: UUID, payload: TagInput, db: DB, context: SourceWrite, _: VulnerabilityRead
+):
+    return await tag_service.edit_tag(db, context.user.id, vulnerability_id, payload.label, False)
+
+
+@router.delete("/vulnerabilities/{vulnerability_id}/tags", response_model=list[TagOut])
+async def remove_tag(
+    vulnerability_id: UUID, payload: TagInput, db: DB, context: SourceWrite, _: VulnerabilityRead
+):
+    return await tag_service.edit_tag(db, context.user.id, vulnerability_id, payload.label, True)
+
+
 @router.get("/vulnerabilities")
 async def vulnerabilities_list(
     db: DB,
     context: VulnerabilityRead,
+    tag: Annotated[list[str] | None, Query(max_length=8)] = None,
     view: Literal["all", "favorites", "changed"] = "all",
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=200),
 ):
-    items, total = await list_vulnerabilities(db, limit, offset, q, context.user.id, view)
+    items, total = await list_vulnerabilities(db, limit, offset, q, context.user.id, view, tag)
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 

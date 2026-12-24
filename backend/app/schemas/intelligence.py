@@ -158,6 +158,18 @@ class AffectedProductIdentityOut(BaseModel):
     product: str
 
 
+class TagInput(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
+
+
+class TagOut(BaseModel):
+    key: str
+    label: str
+    manual: bool
+    product: bool
+
+
 class VulnerabilityDetailOut(VulnerabilityOut):
+    tags: list[TagOut] = Field(default_factory=list)
     affected_products: list[AffectedProductOut]
     snapshots_count: int

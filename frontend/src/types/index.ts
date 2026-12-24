@@ -265,7 +265,15 @@ export interface SourceItemDetail extends SourceItem {
   raw_payload: Record<string, unknown>
 }
 
+export interface VulnerabilityTag {
+  key: string
+  label: string
+  manual: boolean
+  product: boolean
+}
+
 export interface Vulnerability {
+  tags?: VulnerabilityTag[]
   id: string
   record_type: 'CVE' | 'ADVISORY'
   cve_id: string | null

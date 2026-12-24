@@ -25,8 +25,10 @@ from app.models.intelligence import (
     Vulnerability,
     VulnerabilitySnapshot,
     VulnerabilitySource,
+    VulnerabilityTag,
 )
 from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
+from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
 from app.services.timeline import capture
@@ -420,6 +422,8 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                 },
             )
         )
+    if changed:
+        await tag_service.sync_products(db, vulnerability.id, item.id, record.products)
     synced_products = []
     for product in record.products:
         vendor = str(product.get("vendor") or "")[:255]
@@ -617,7 +621,13 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
 
 
 async def list_vulnerabilities(
-    db: AsyncSession, limit: int, offset: int, query: str | None, user_id: UUID, view: str
+    db: AsyncSession,
+    limit: int,
+    offset: int,
+    query: str | None,
+    user_id: UUID,
+    view: str,
+    tags: list[str] | None = None,
 ):
     seen = (
         select(Favorite.seen_version)
@@ -625,6 +635,14 @@ async def list_vulnerabilities(
         .scalar_subquery()
     )
     filters = []
+    for key in {tag_service.normalize(t).casefold() for t in tags or []}:
+        filters.append(
+            select(VulnerabilityTag.vulnerability_id)
+            .where(
+                VulnerabilityTag.key == key, VulnerabilityTag.vulnerability_id == Vulnerability.id
+            )
+            .exists()
+        )
     if view == "favorites":
         filters.append(seen.is_not(None))
     elif view == "changed":
@@ -649,11 +667,13 @@ async def list_vulnerabilities(
     )
     result = await db.execute(statement)
     vulnerabilities = result.unique().all()
+    by_id = await tag_service.tags_for(db, [v.id for v, _ in vulnerabilities])
     output = []
     for vulnerability, prior in vulnerabilities:
         item = await vulnerability_to_out(db, vulnerability)
         item.update(
             version=vulnerability.version,
+            tags=by_id.get(vulnerability.id, []),
             favorite=prior is not None,
             changed=prior is not None and prior < vulnerability.version,
         )
@@ -710,6 +730,7 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
     if vulnerability is None:
         raise not_found("Vulnerability not found")
     output = await vulnerability_to_out(db, vulnerability)
+    output["tags"] = (await tag_service.tags_for(db, [vulnerability.id])).get(vulnerability.id, [])
     products = await db.execute(
         select(AffectedProduct)
         .where(AffectedProduct.vulnerability_id == vulnerability.id)

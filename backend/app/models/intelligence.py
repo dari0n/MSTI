@@ -225,3 +225,14 @@ class Favorite(Base):
         ForeignKey("vulnerabilities.id", ondelete="CASCADE"), primary_key=True
     )
     seen_version: Mapped[int] = mapped_column(Integer)
+
+
+class VulnerabilityTag(Base):
+    __tablename__ = "vulnerability_tags"
+
+    vulnerability_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("vulnerabilities.id", ondelete="CASCADE"), primary_key=True
+    )
+    origin: Mapped[str] = mapped_column(String(36), primary_key=True)
+    key: Mapped[str] = mapped_column(String(160), primary_key=True, index=True)
+    label: Mapped[str] = mapped_column(String(120))

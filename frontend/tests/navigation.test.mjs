@@ -33,3 +33,14 @@ test('saved feed retains search and rejects unknown views', async () => {
     assert.equal(feedUrl(view,''), '/vulnerabilities?view=' + view)
   }
 })
+
+test('product and component filters round trip alongside search and favorites', async () => {
+  const { feedUrl, parseTags } = await import('../src/lib/feed.ts')
+  assert.deepEqual(parseTags(' #Почта '), ['Почта'])
+  assert.deepEqual(parseTags(['#', 'ＯＷＡ', 'owa', 'A   & B']), ['owa', 'A & B'])
+  assert.equal(parseTags(Array.from({length: 10}, (_, i) => String(i))).length, 8)
+  const url = new URL(feedUrl('favorites', 'CVE', ['C++', 'Почта']), 'https://example.org')
+  assert.deepEqual(url.searchParams.getAll('tag'), ['C++', 'Почта'])
+  assert.equal(url.searchParams.get('q'), 'CVE')
+  assert.equal(url.searchParams.get('view'), 'favorites')
+})
