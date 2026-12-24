@@ -18,6 +18,7 @@ from app.schemas.intelligence import (
     SyncResult,
     VulnerabilityDetailOut,
 )
+from app.services.collection_report import collection_report
 from app.services.intelligence import (
     create_source,
     delete_source,
@@ -147,3 +148,13 @@ async def vulnerabilities_list(
 @router.get("/vulnerabilities/{vulnerability_id}", response_model=VulnerabilityDetailOut)
 async def vulnerabilities_get(vulnerability_id: UUID, db: DB, _: VulnerabilityRead):
     return await get_vulnerability(db, vulnerability_id)
+
+
+@router.get("/analytics/collection")
+async def analytics_collection(
+    db: DB,
+    _source: SourceRead,
+    _vulnerability: VulnerabilityRead,
+    hours: Annotated[int, Query(ge=1, le=720)] = 24,
+):
+    return await collection_report(db, hours)

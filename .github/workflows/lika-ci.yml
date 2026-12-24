@@ -1,0 +1,77 @@
+name: MSTI development checks
+'on':
+  push:
+    branches: ['dev/Lika08-gen']
+  pull_request:
+    branches: ['dev/Lika08-gen']
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mailsec
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: mailsec_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U mailsec -d mailsec_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]'
+      - run: alembic upgrade head
+        env:
+          MAILSEC_DATABASE_URL: postgresql+asyncpg://mailsec:ci-only@localhost:5432/mailsec_test
+      - run: python -m pytest -m 'not live' --cov=app --cov-branch --cov-report=term-missing --cov-report=xml --junitxml=results.xml
+        env:
+          MAILSEC_TEST_DATABASE_URL: postgresql+asyncpg://mailsec:ci-only@localhost:5432/mailsec_test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-reports
+          path: |
+            backend/coverage.xml
+            backend/results.xml
+      - run: ruff check app tests
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: bash tests/run-web.sh
+      - run: npm run lint
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cp .env.example .env
+          docker compose config --quiet
+          for script in scripts/*.sh; do bash -n "$script"; done
