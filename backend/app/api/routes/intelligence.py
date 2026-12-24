@@ -35,6 +35,7 @@ from app.services.intelligence import (
     sync_source,
     update_source,
 )
+from app.services.timeline import get_timeline
 
 router = APIRouter(tags=["Intelligence"])
 SourceRead = Annotated[CurrentAuth, Depends(require_permission(permissions.SOURCE_READ))]
@@ -172,3 +173,14 @@ async def analytics_collection(
     hours: Annotated[int, Query(ge=1, le=720)] = 24,
 ):
     return await collection_report(db, hours)
+
+
+@router.get("/vulnerabilities/{vulnerability_id}/timeline")
+async def vulnerability_timeline(
+    vulnerability_id: UUID,
+    db: DB,
+    context: VulnerabilityRead,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=30),
+):
+    return await get_timeline(db, vulnerability_id, context.user.id, offset, limit)

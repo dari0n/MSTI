@@ -139,11 +139,10 @@ class VulnerabilitySource(Base, UUIDPrimaryKeyMixin):
 class VulnerabilitySnapshot(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "vulnerability_snapshots"
     __table_args__ = (
-        UniqueConstraint(
-            "vulnerability_id", "source_item_id", "content_hash", name="vulnerability_snapshot_hash"
-        ),
+        UniqueConstraint("vulnerability_id", "revision", name="uq_snapshot_revision"),
     )
 
+    revision: Mapped[int | None] = mapped_column(Integer)
     vulnerability_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("vulnerabilities.id", ondelete="CASCADE"), index=True
     )

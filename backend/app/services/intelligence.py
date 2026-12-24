@@ -29,6 +29,7 @@ from app.models.intelligence import (
 from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
+from app.services.timeline import capture
 from app.services.version_ranges import normalize_range, range_identity
 
 DEFAULT_CONFIG = {
@@ -405,6 +406,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     if changed:
         db.add(
             VulnerabilitySnapshot(
+                revision=vulnerability.version,
                 vulnerability_id=vulnerability.id,
                 source_item_id=item.id,
                 content_hash=digest,
@@ -414,6 +416,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                     "title": record.title,
                     "summary": record.summary,
                     "raw": record.raw,
+                    "facts": capture(record),
                 },
             )
         )

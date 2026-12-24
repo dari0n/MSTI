@@ -80,3 +80,31 @@ test('reader navigation, CVE search and contextual help', async ({ page }) => {
   await expect(page.getByRole('heading', {name:'Раздел недоступен'})).toBeVisible()
   await expect(page.locator('input[type=file]')).toHaveCount(0)
 })
+
+test('open favorite history and inspect same-source CVSS changes', async ({ page }) => {
+  const item = { id: 'v1', cve_id: 'CVE-2024-3094', title: 'Test bulletin', favorite: true, changed: true,
+    sources: ['NVD_CVE'], categories: [], affected_products: [], snapshots_count: 2, cvss_score: 8.2 }
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/auth/me')) return route.fulfill({ json: {
+      user: { email: 'test@example.org', roles: ['READ_ONLY'], permissions: ['vulnerability:read'] },
+      csrf_token: 'fixture',
+    } })
+    if (path.endsWith('/timeline')) return route.fulfill({ json: {
+      version: 3, seen_version: 2, more: false, items: [{
+        id: 's1', source: 'NVD_CVE', external_id: item.cve_id, at: '2026-01-01T10:00:00Z',
+        first: false, unseen: true, changes: [{ field: 'score', removed: ['5.0'], added: ['8.2'] }],
+      }],
+    } })
+    return route.fulfill({ json: path.endsWith('/v1/vulnerabilities') ? { items: [item], total: 1, limit: 50, offset: 0 } : item })
+  })
+  await page.goto(base + '/vulnerabilities?view=changed')
+  await page.getByRole('button', { name: 'Что изменилось?' }).click()
+  const history = page.getByRole('region', { name: 'История изменений' })
+  await expect(history).toContainText('После проверки')
+  await history.getByRole('button', { name: /Сравнить версии/ }).click()
+  await expect(history).toContainText('− Убрано')
+  await expect(history).toContainText('+ Добавлено')
+  await page.getByRole('tab', { name: 'Карточка' }).click()
+  await expect(history).toBeHidden()
+})
