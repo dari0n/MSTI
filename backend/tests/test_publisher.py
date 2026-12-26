@@ -73,3 +73,101 @@ async def test_publisher_rechecks_global_kill_switch(app):
 
 def test_secret_redaction():
     assert _redact("failed for token 123:secret", "123:secret") == "failed for token [REDACTED]"
+
+
+async def test_delivery_errors_and_counters(app, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
+    from aiogram.methods import SendMessage
+    from sqlalchemy import select
+
+    from app.models.base import utcnow
+    from app.models.telegram import PublicationHistory
+    from app.services.publisher import dispatch_pending
+
+    _, pid = await _prepare_publication(app)
+    settings = app.state.settings.model_copy(update={"publisher_max_attempts": 5})
+    method = SendMessage(chat_id=1, text="fixture")
+    bot = FakeBot()
+    bot.send_message = AsyncMock(
+        side_effect=[
+            TelegramRetryAfter(method=method, message="rate", retry_after=30),
+            TelegramNetworkError(method=method, message="offline"),
+            TelegramBadRequest(method=method, message="invalid"),
+        ]
+    )
+    async with app.state.sessionmaker() as db:
+        for i in range(1, 4):
+            start = utcnow()
+            pub = await deliver_publication(db, settings, pid, bot=bot)
+            assert pub.attempt_count == i
+            assert pub.status == ("FAILED" if i == 3 else "RETRY_SCHEDULED")
+            if i < 3:
+                assert (pub.next_attempt_at - start).total_seconds() >= (30 if i == 1 else 4)
+                assert await dispatch_pending(db, settings) == 0
+                pub.next_attempt_at = start
+                await db.commit()
+        assert await dispatch_pending(db, settings) == 0
+        history = list(
+            await db.scalars(select(PublicationHistory).order_by(PublicationHistory.attempt_number))
+        )
+        assert [h.status for h in history] == ["RETRY_SCHEDULED", "RETRY_SCHEDULED", "FAILED"]
+        assert history[0].telegram_error_code == 429
+
+
+async def test_dispatch_missing_configuration(app):
+    from sqlalchemy import select
+
+    from app.models.telegram import Publication
+    from app.services.publisher import dispatch_pending
+
+    await _prepare_publication(app)
+    async with app.state.sessionmaker() as db:
+        settings = app.state.settings.model_copy(update={"telegram_bot_token": ""})
+        assert await dispatch_pending(db, settings) == 1
+        pub = await db.scalar(select(Publication))
+        assert pub.status == "FAILED" and "not configured" in pub.last_error
+        assert await dispatch_pending(db, settings) == 0
+
+
+async def test_exhausted_attempts(app):
+    _, pid = await _prepare_publication(app)
+    bot = FakeBot()
+    async with app.state.sessionmaker() as db:
+        pub = await deliver_publication(
+            db, app.state.settings.model_copy(update={"publisher_max_attempts": 0}), pid, bot=bot
+        )
+        assert pub.status == "FAILED" and not bot.calls
+
+
+def test_block_reasons_and_redaction():
+    from datetime import timedelta
+
+    from app.models.base import utcnow
+    from app.services.publisher import _block_reason
+
+    now = utcnow()
+    chat = SimpleNamespace(enabled=True, removed_at=now, blocked_until=None)
+    assert "removed" in _block_reason(chat, True)
+    chat.removed_at = None
+    for date in (now, now.replace(tzinfo=None)):
+        chat.blocked_until = date + timedelta(days=1)
+        assert "temporarily" in _block_reason(chat, True)
+        chat.blocked_until = date - timedelta(days=1)
+        assert _block_reason(chat, True) is None
+    assert _redact("test", None) == "test"
+
+
+async def test_global_stop_blocks_queued_requests(app):
+    from sqlalchemy import select
+
+    from app.models.telegram import Publication
+    from app.services.publisher import dispatch_pending
+
+    await _prepare_publication(app)
+    async with app.state.sessionmaker() as db:
+        db.add(SystemSetting(key="telegram.publishing_enabled", value=False))
+        await db.commit()
+        assert await dispatch_pending(db, app.state.settings) == 1
+        assert await db.scalar(select(Publication.status)) == "BLOCKED"

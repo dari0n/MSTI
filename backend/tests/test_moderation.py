@@ -287,3 +287,79 @@ async def test_approval_rechecks_current_category_filter(app):
             )
         assert error.value.code == "MODERATION_FILTERS_CHANGED"
         assert await db.scalar(select(func.count(Publication.id))) == 0
+
+
+async def test_moderation_errors_and_queue_fallback(app, client, admin_auth, monkeypatch):
+    from uuid import uuid4
+
+    from app.services.moderation import list_moderation_items
+
+    url = "/api/v1/moderation"
+    assert (await client.get(url + "?status=unknown")).status_code == 400
+    missing = url + "/" + str(uuid4())
+    assert (await client.get(missing)).status_code == 404
+
+    async def approve(path):
+        return await client.post(
+            path + "/approve",
+            json={"reason": "review fixture"},
+            headers={**admin_auth, "If-Match": "1"},
+        )
+
+    assert (await approve(missing)).status_code == 404
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-1099)
+        db.add(chat)
+        await _ingest(db, "CVE-2099-2020", 9.1)
+        chat.settings.severity_filter = ["LOW"]
+        await db.commit()
+        page = await list_moderation_items(db, status=None, query_text=None, limit=1, offset=0)
+        assert page.total == 1
+        path = url + "/" + str(page.items[0].id)
+        assert (await approve(path)).json()["code"] == "MODERATION_FILTERS_CHANGED"
+        chat.settings.severity_filter = ["CRITICAL"]
+        await db.commit()
+
+        def offline(*args):
+            raise RuntimeError("offline")
+
+        monkeypatch.setattr("app.api.routes.moderation.deliver_publication_task.delay", offline)
+        assert (await approve(path)).json()["status"] == "APPROVED"
+        assert (await db.scalar(select(Publication))).status == "PENDING"
+
+
+@pytest.mark.parametrize("existing", [False, True])
+async def test_moderation_outbox_race(app, monkeypatch, existing):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.intelligence_publications import intelligence_delivery_key
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-1056)
+        db.add(chat)
+        record = await _ingest(db, "CVE-2099-1414", 9)
+        await db.commit()
+        item = await db.scalar(select(ModerationItem))
+        key = intelligence_delivery_key(chat.id, record)
+        params = (db, item.id, item.version, app.state.test_admin["id"], "review fixture")
+        if existing:
+            pub = Publication(
+                chat_id=chat.id, delivery_key=key, payload=item.payload, kind=item.kind
+            )
+            db.add(pub)
+            await db.commit()
+            approved = await approve_moderation_item(*params)
+            assert approved.publication_id == pub.id
+            assert await db.scalar(select(func.count(Publication.id))) == 1
+        else:
+
+            def concurrent_insert():
+                raise IntegrityError("duplicate key", {}, ValueError())
+
+            monkeypatch.setattr(db, "begin_nested", concurrent_insert)
+            with pytest.raises(AppError) as error:
+                await approve_moderation_item(*params)
+            assert error.value.code == "PUBLICATION_ALREADY_EXISTS"
+            await db.rollback()
+            assert await db.scalar(select(ModerationItem.status)) == "PENDING"
+            assert not await db.scalar(select(Publication))

@@ -36,11 +36,13 @@ async def telegram_client(app, monkeypatch):
         chat.settings = TelegramChatSettings()
         db.add(chat)
         await db.commit()
-    async with AsyncClient(
-        transport=ASGITransport(app=telegram_app), base_url="http://testserver"
-    ) as client:
+    async with (
+        telegram_app.router.lifespan_context(telegram_app),
+        AsyncClient(
+            transport=ASGITransport(app=telegram_app), base_url="http://testserver"
+        ) as client,
+    ):
         yield client, bots[0]
-    await telegram_app.state.engine.dispose()
 
 
 async def test_webhook_rejects_invalid_secret(telegram_client):
@@ -84,9 +86,12 @@ async def test_webhook_help_is_only_sent_to_allowed_chat(telegram_client):
 async def test_webhook_reports_missing_bot_token(app):
     settings = app.state.settings.model_copy(update={"telegram_bot_token": ""})
     telegram_app = create_telegram_app(settings)
-    async with AsyncClient(
-        transport=ASGITransport(app=telegram_app), base_url="http://testserver"
-    ) as client:
+    async with (
+        telegram_app.router.lifespan_context(telegram_app),
+        AsyncClient(
+            transport=ASGITransport(app=telegram_app), base_url="http://testserver"
+        ) as client,
+    ):
         response = await client.post(
             "/telegram/webhook",
             json={},
@@ -150,3 +155,43 @@ async def test_bot_removal_disables_allowed_chat(telegram_client, app):
         chat = await db.scalar(select(TelegramChat).where(TelegramChat.telegram_chat_id == -100555))
         assert chat.enabled is False
         assert chat.version == 2
+
+
+async def test_status_permissions_and_empty_messages(telegram_client, app):
+    from sqlalchemy import select
+
+    from app.models.auth import TelegramUserLink, User
+    from app.models.system import AuditLog
+
+    client, bot = telegram_client
+    assert (await client.get("/health/live")).json() == {"status": "ok"}
+
+    async def command(text, sender=None):
+        msg = {"message_id": 1, "date": 1, "chat": {"id": -100555, "type": "group"}, "text": text}
+        if sender:
+            msg["from"] = {"id": sender, "is_bot": False, "first_name": "Example"}
+        response = await client.post(
+            "/telegram/webhook",
+            json={"update_id": 9, "message": msg},
+            headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+        )
+        assert response.json() == {"ok": True}
+
+    for text in ("", "   ", "/other", "/status"):
+        await command(text)
+    assert not bot.calls
+    await command("/status", 42)
+    assert "связанным" in bot.calls[-1]["text"]
+    async with app.state.sessionmaker() as db:
+        user = await db.get(User, app.state.test_admin["id"])
+        db.add(TelegramUserLink(user_id=user.id, telegram_user_id=42))
+        await db.commit()
+        await command("/status@bot", 42)
+        assert "система доступна" in bot.calls[-1]["text"]
+        user.is_active = False
+        await db.commit()
+        await command("/status", 42)
+        assert "Недостаточно прав" in bot.calls[-1]["text"]
+        assert (
+            await db.scalars(select(AuditLog).where(AuditLog.action == "telegram.command.status"))
+        ).one().actor_user_id == user.id

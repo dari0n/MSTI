@@ -72,9 +72,7 @@ async def seed_history_and_items(app):
 async def test_source_history_filter_sort_and_pagination(client, app, admin_auth):
     source_id, _ = await seed_history_and_items(app)
 
-    response = await client.get(
-        f"/api/v1/sources/{source_id}/history?limit=2", headers=admin_auth
-    )
+    response = await client.get(f"/api/v1/sources/{source_id}/history?limit=2", headers=admin_auth)
     assert response.status_code == 200
     body = response.json()
     assert body["total"] == 3
@@ -103,9 +101,7 @@ async def test_source_history_filter_sort_and_pagination(client, app, admin_auth
 async def test_source_items_search_detail_and_empty_result(client, app, admin_auth):
     source_id, _ = await seed_history_and_items(app)
 
-    response = await client.get(
-        f"/api/v1/sources/{source_id}/items?limit=2", headers=admin_auth
-    )
+    response = await client.get(f"/api/v1/sources/{source_id}/items?limit=2", headers=admin_auth)
     assert response.status_code == 200
     body = response.json()
     assert body["total"] == 3
@@ -116,16 +112,12 @@ async def test_source_items_search_detail_and_empty_result(client, app, admin_au
     assert "raw_payload" not in body["items"][0]
     assert "content_text" not in body["items"][0]
 
-    response = await client.get(
-        f"/api/v1/sources/{source_id}/items?q=postfix", headers=admin_auth
-    )
+    response = await client.get(f"/api/v1/sources/{source_id}/items?q=postfix", headers=admin_auth)
     assert response.status_code == 200
     assert response.json()["total"] == 1
     item_id = response.json()["items"][0]["id"]
 
-    response = await client.get(
-        f"/api/v1/sources/{source_id}/items/{item_id}", headers=admin_auth
-    )
+    response = await client.get(f"/api/v1/sources/{source_id}/items/{item_id}", headers=admin_auth)
     assert response.status_code == 200
     detail = response.json()
     assert detail["content_text"] == "Postfix denial of service"
@@ -141,9 +133,7 @@ async def test_source_items_search_detail_and_empty_result(client, app, admin_au
 async def test_source_history_and_items_enforce_source_scope_and_auth(client, app, admin_auth):
     source_id, other_id = await seed_history_and_items(app)
 
-    response = await client.get(
-        f"/api/v1/sources/{other_id}/items", headers=admin_auth
-    )
+    response = await client.get(f"/api/v1/sources/{other_id}/items", headers=admin_auth)
     other_item_id = response.json()["items"][0]["id"]
     response = await client.get(
         f"/api/v1/sources/{source_id}/items/{other_item_id}", headers=admin_auth
@@ -151,9 +141,7 @@ async def test_source_history_and_items_enforce_source_scope_and_auth(client, ap
     assert response.status_code == 404
 
     for path in ("history", "items"):
-        response = await client.get(
-            f"/api/v1/sources/{uuid4()}/{path}", headers=admin_auth
-        )
+        response = await client.get(f"/api/v1/sources/{uuid4()}/{path}", headers=admin_auth)
         assert response.status_code == 404
 
     client.cookies.clear()

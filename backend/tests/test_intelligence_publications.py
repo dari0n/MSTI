@@ -478,14 +478,18 @@ async def test_edit_auto_only(app):
         await _ingest(db, "CVE-2099-0113", 8, [], summary="Revised")
         await db.commit()
         edit = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
+        await _ingest(db, "CVE-2099-0113", 8.5, [], summary="Final")
+        await db.commit()
+        assert edit.payload["edit_id"] == 778
+        assert "8.5" in edit.payload["text"]
         await deliver_publication(db, app.state.settings, edit.id, bot=bot)
         assert len(bot.calls) == 1
         assert bot.edit_message_text.await_args.kwargs["message_id"] == 778
         assert "HIGH" in bot.edit_message_text.await_args.kwargs["text"]
 
 
-@pytest.mark.parametrize("stale", [False, True])
-async def test_schedule_manual(app, client, admin_auth, monkeypatch, stale):
+@pytest.mark.parametrize("change", [None, "revision", "mode", "severity", "disabled"])
+async def test_schedule_manual(app, client, admin_auth, monkeypatch, change):
     from app.services import publisher
 
     bot = FakeBot()
@@ -512,13 +516,19 @@ async def test_schedule_manual(app, client, admin_auth, monkeypatch, stale):
         pub = await db.scalar(select(Publication))
         await deliver_publication(db, app.state.settings, pub.id, bot=bot)
         assert not bot.calls and pub.attempt_count == 0
-        if stale:
+        if change == "revision":
             record.version += 1
-            await db.commit()
+        elif change == "mode":
+            chat.settings.publication_mode = "APPROVAL_REQUIRED"
+        elif change == "severity":
+            chat.settings.severity_filter = ["LOW"]
+        elif change == "disabled":
+            chat.enabled = False
+        await db.commit()
         monkeypatch.setattr(publisher, "utcnow", lambda: now + timedelta(hours=3))
         await deliver_publication(db, app.state.settings, pub.id, bot=bot)
-        assert pub.status == ("BLOCKED" if stale else "SENT")
-        assert len(bot.calls) == int(not stale)
+        assert pub.status == ("BLOCKED" if change else "SENT")
+        assert len(bot.calls) == int(not change)
 
 
 async def test_cancel_before_delivery(app, client, admin_auth):
@@ -558,3 +568,125 @@ async def test_auto_update_while_waiting(app):
         bot = FakeBot()
         await deliver_publication(db, app.state.settings, item.id, bot=bot)
         assert len(bot.calls) == 1 and "HIGH" in bot.calls[0]["text"]
+
+
+def test_publication_range_labels():
+    from app.services.intelligence_publications import (
+        _chat_is_blocked,
+        _explicitly_unaffected,
+        _range_label,
+    )
+    from app.services.version_ranges import normalize_range
+
+    def label(*ranges):
+        return _range_label(
+            SimpleNamespace(version_ranges=[SimpleNamespace(**normalize_range(r)) for r in ranges])
+        )
+
+    assert (
+        label(
+            {"status": "UNAFFECTED", "all_versions": True},
+            {"all_versions": True},
+            {"exact_versions": ["1", "2"]},
+            {"last_affected": "3"},
+            {"fixed": "4"},
+        )
+        == "все версии; точно: 1, 2; последняя уязвимая 3"
+    )
+    assert (
+        label(
+            {"start_including": "1", "end_excluding": "2"},
+            {"start_excluding": "3", "end_including": "4"},
+        )
+        == "от 1 включительно; до 2 не включительно; после 3; до 4 включительно"
+    )
+    assert _explicitly_unaffected(SimpleNamespace(applicability_conditions={"vulnerable": False}))
+    assert _chat_is_blocked(
+        SimpleNamespace(blocked_until=utcnow().replace(tzinfo=None) + timedelta(days=1))
+    )
+
+
+async def test_manual_post_guardrails(app, client, admin_auth, monkeypatch):
+    async with app.state.sessionmaker() as db:
+        auto = _chat(-111, "automatic", [])
+        review = _chat(-112, "approval", [], mode="APPROVAL_REQUIRED")
+        filtered = _chat(-113, "excluded", [], severity=["LOW"])
+        db.add_all([auto, review, filtered])
+        setting = await db.scalar(
+            select(SystemSetting).where(SystemSetting.key == "telegram.auto_first")
+        )
+        setting.value = False
+        item = await _ingest(db, "CVE-2099-0288", 9, [])
+        await db.commit()
+        path = f"/api/v1/vulnerabilities/{item.id}/telegram"
+
+        async def submit(chat, **kwargs):
+            result = await client.post(
+                path,
+                params={"chat_id": str(chat.id), "version": item.version, **kwargs},
+                headers=admin_auth,
+            )
+            return result.json()
+
+        assert (await submit(auto, review_only=True))["code"] == "CHAT_CHANGED"
+        assert (await submit(review, scheduled_at=(utcnow() + timedelta(days=1)).isoformat()))[
+            "code"
+        ] == "REVIEW_REQUIRED"
+        assert (await submit(review))["status"] == "REVIEW"
+        assert (await submit(filtered))["code"] == "CHAT_FILTER"
+        monkeypatch.setattr(app.state.settings, "telegram_bot_token", "")
+        assert (await submit(auto))["code"] == "BOT_MISSING"
+        db.add(SystemSetting(key="telegram.publishing_enabled", value=False))
+        await db.commit()
+        assert (await client.get(path)).json() == []
+
+
+async def test_digest_truncation_and_empty_day(app):
+    from app.services.telegram_schedule import queue_digests
+
+    async with app.state.sessionmaker() as db:
+        now = utcnow()
+        chat = _chat(-211, "digest", [])
+        chat.settings.daily_at = "00:00"
+        db.add(chat)
+        await db.flush()
+        await queue_digests(db, now)
+        assert not await db.scalar(select(Publication))
+        for n in range(27):
+            db.add(
+                Publication(
+                    chat_id=chat.id,
+                    delivery_key=str(n),
+                    kind="VULNERABILITY_ALERT",
+                    payload={"subject": f"test-{n}", "severity": "HIGH"},
+                    status="SENT",
+                    sent_at=now - timedelta(days=1),
+                )
+            )
+        await db.flush()
+        await queue_digests(db, now)
+        digest = await db.scalar(select(Publication).where(Publication.kind == "DAILY_DIGEST"))
+        assert digest.payload["text"].count("•") == 25
+        assert "Ещё 2" in digest.payload["text"]
+
+
+async def test_auto_refresh_skips_unchanged_and_missing_message(app):
+    from app.services.intelligence_publications import render_vulnerability_alert
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-212, "refresh", [])
+        chat.settings.edit_updates = True
+        db.add(chat)
+        record = await _ingest(db, "CVE-2099-0440", 8, [])
+        await db.commit()
+        existing = await db.scalar(select(Publication))
+        assert not await enqueue_vulnerability_notifications(db, record, first_seen=True)
+        existing.status = "SENT"
+        await db.commit()
+        await _ingest(db, "CVE-2099-0440", 8, [], summary="Same canonical text")
+        await _ingest(db, "CVE-2099-0440", 9, [], summary="Missing message ID")
+        assert await db.scalar(select(func.count(Publication.id))) == 1
+        record.canonical_summary = ""
+        record.cve.published_at = utcnow()
+        text = render_vulnerability_alert(record, [], [], "CRITICAL")
+        assert "Дата публикации" in text and "Источники:" not in text

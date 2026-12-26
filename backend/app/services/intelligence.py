@@ -138,9 +138,7 @@ async def list_source_history(
     filters = [SourceFetchHistory.source_id == source.id]
     if status:
         filters.append(SourceFetchHistory.status == status)
-    total = await db.scalar(
-        select(func.count()).select_from(SourceFetchHistory).where(*filters)
-    )
+    total = await db.scalar(select(func.count()).select_from(SourceFetchHistory).where(*filters))
     result = await db.scalars(
         select(SourceFetchHistory)
         .where(*filters)

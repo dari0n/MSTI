@@ -211,3 +211,96 @@ def test_chat_product_filter_is_exact_and_empty_means_all_products():
     assert not matches_vendor_product_filter(
         "Microsoft", "Windows", [{"vendor": "", "product": ""}]
     )
+
+
+def test_invalid_and_conflicting_ranges():
+    import pytest
+
+    from app.services import version_ranges as v
+
+    for spec in ({"status": "unknown"}, {"exact_versions": ["1"], "fixed": "2"}, {}):
+        assert v.normalize_range(spec) is None
+        with pytest.raises(ValueError):
+            v.range_identity(spec)
+    for expr in ("", "> 1, > 2", "= 1, < 3"):
+        assert not v.github_version_range(expr, "PyPI", None)
+    assert v.github_version_range("= 1", "PyPI", None)[0]["exact_versions"] == ["1"]
+    assert v.range_contains({"all_versions": True}, "1")
+    assert v.compare_versions("bad", "1.2.3", "SEMVER") is None
+    assert v.compare_versions("bad", "1.2.3", "PEP440") is None
+
+
+def test_vendor_version_events():
+    from app.services import version_ranges as v
+
+    result = v.cve_version_ranges(
+        {
+            "versionType": "python",
+            "versions": [None, {}, {"version": "1", "status": "affected", "lessThanOrEqual": "2"}],
+        }
+    )
+    assert len(result) == 1 and result[0]["version_scheme"] == "PEP440"
+    assert v.range_contains(result[0], "2")
+    assert not v.range_contains(result[0], "2.1")
+    ranges = v.osv_version_ranges(
+        {
+            "package": {"ecosystem": "PyPI"},
+            "ranges": [
+                {
+                    "events": [
+                        None,
+                        {"introduced": "1"},
+                        {"introduced": "2"},
+                        {"fixed": "3"},
+                        {"introduced": "4"},
+                    ]
+                }
+            ],
+        }
+    )
+    assert [r["introduced"] for r in ranges] == ["1", "2", "4"]
+
+
+def test_incomplete_conditions_and_non_matching_exclusions():
+    from app.services.version_ranges import evaluate_version_ranges
+
+    match = evaluate_version_ranges(
+        "1",
+        [{"status": "AFFECTED", "all_versions": True}],
+        exact_product=True,
+        applicability_complete=False,
+    )
+    assert match.status == "POTENTIAL_MATCH" and match.manual_review_required
+    miss = evaluate_version_ranges(
+        "1", [{"status": "UNAFFECTED", "exact_versions": ["2"]}], exact_product=True
+    )
+    assert miss.status == "UNKNOWN" and miss.manual_review_required
+
+
+def test_empty_events_do_not_create_bounds():
+    from app.services.version_ranges import (
+        cve_version_ranges,
+        github_version_range,
+        osv_version_ranges,
+    )
+
+    assert (
+        osv_version_ranges(
+            {
+                "ranges": [
+                    {
+                        "events": [
+                            {},
+                            {"introduced": "0"},
+                            {"introduced": ""},
+                            {"fixed": ""},
+                            {"introduced": ""},
+                        ]
+                    }
+                ]
+            }
+        )
+        == []
+    )
+    assert cve_version_ranges({"versions": [{"status": "affected", "version": ""}]}) == []
+    assert github_version_range("> 1", "PyPI", None)[0]["start_excluding"] == "1"

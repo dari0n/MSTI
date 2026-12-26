@@ -184,3 +184,71 @@ async def test_post_template_round_trip(client, admin_auth):
         json={"settings": {"publication_mode": "AUTOMATIC"}},
     )
     assert response.json()["settings"]["post_template"] == template
+
+
+async def test_chat_pages_and_filters(client, admin_auth):
+    base = "/api/v1/telegram/chats"
+    ids = {(await _create_chat(client, admin_auth, i))["id"] for i in (-101, -102)}
+    page = (
+        await client.get(
+            base,
+            params={"q": "Operations", "status": "DISABLED", "include_total": True, "limit": 1},
+        )
+    ).json()
+    assert page["total"] == 2 and page["next_cursor"]
+    second = (await client.get(base, params={"cursor": page["next_cursor"]})).json()
+    assert {page["items"][0]["id"], second["items"][0]["id"]} == ids
+    assert not (await client.get(base + "?status=ENABLED")).json()["items"]
+    for param in ("cursor=invalid", "status=invalid"):
+        assert (await client.get(base + "?" + param)).status_code == 400
+
+
+async def test_chat_lifecycle_audit_and_fallback(client, admin_auth, monkeypatch):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from app.models.base import utcnow
+
+    chat = await _create_chat(client, admin_auth)
+    url = "/api/v1/telegram/chats/" + chat["id"]
+    reason = {"reason": "lifecycle test"}
+    for tag, code in [("bad", 400), ("1", 200)]:
+        res = await client.patch(
+            url, json={"description": "local test"}, headers={**admin_auth, "If-Match": tag}
+        )
+        assert res.status_code == code
+    for action in ("enable", "disable", "enable"):
+        assert (
+            await client.post(url + "/" + action, headers=admin_auth, json=reason)
+        ).status_code == 200
+    assert (await client.post(url + "/test", headers=admin_auth)).status_code == 400
+
+    def unavailable(*args):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr("app.api.routes.chats.deliver_publication_task.delay", unavailable)
+    headers = {**admin_auth, "Idempotency-Key": "test-dispatch-01"}
+    assert (await client.post(url + "/test", headers=headers)).status_code == 202
+    for path in (url + "/publications", "/api/v1/telegram/publications"):
+        assert (await client.get(path)).json()[0]["status"] == "PENDING"
+    for until, code in [
+        (utcnow().replace(tzinfo=None), 422),
+        (utcnow(), 422),
+        (utcnow() + timedelta(hours=1), 200),
+    ]:
+        response = await client.post(
+            url + "/block", headers=admin_auth, json={**reason, "blocked_until": until.isoformat()}
+        )
+        assert response.status_code == code
+    assert (
+        await client.post(url + "/test", headers={**headers, "Idempotency-Key": "test-dispatch-02"})
+    ).status_code == 403
+    assert (await client.request("DELETE", url, json=reason, headers=admin_auth)).status_code == 204
+    assert (await client.get(url)).status_code == 404
+    audit = "/api/v1/audit"
+    row = (await client.get(audit)).json()[0]
+    assert (await client.get(audit + "/" + row["id"])).json() == row
+    assert (await client.get(audit + "/" + str(uuid4()))).status_code == 404
+    assert (
+        await client.post(f"/api/v1/telegram/publications/{uuid4()}/cancel", headers=admin_auth)
+    ).status_code == 404

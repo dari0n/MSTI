@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -63,11 +64,11 @@ def _encode_cursor(created_at: datetime, item_id) -> str:
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
         created_at, item_id = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
-        return datetime.fromisoformat(created_at), item_id
+        return datetime.fromisoformat(created_at), UUID(str(item_id))
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         raise AppError(400, "INVALID_CURSOR", "Invalid cursor", "Cursor cannot be decoded") from exc
 

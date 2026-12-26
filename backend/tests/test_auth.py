@@ -175,3 +175,52 @@ async def test_mfa_reset_requires_password_and_reenrollment(client, app, admin_a
             .where(AuthSession.user_id == admin["id"], AuthSession.revoked_at.is_(None))
         )
         assert active == 1
+
+
+async def test_mfa_state_transitions_and_deactivation(client, app, admin_auth):
+    from app.models.auth import User
+
+    base = "/api/v1/auth/mfa/"
+    admin = app.state.test_admin
+
+    async def post(path, status, **body):
+        res = await client.post(base + path, headers=admin_auth, json=body)
+        assert res.status_code == status, res.text
+
+    await post("enroll", 409)
+    await post("confirm", 409, code="invalid")
+    async with app.state.sessionmaker() as db:
+        user = await db.get(User, admin["id"])
+        user.roles = []
+        await db.commit()
+        code = admin["recovery_codes"][0]
+        await post("disable", 401, password="wrong", code=code)
+        await post("disable", 401, password=admin["password"], code="invalid")
+        await post("disable", 204, password=admin["password"], code=code)
+        await post("disable", 409, password=admin["password"], code=code)
+        await post("reset", 409, password=admin["password"], reason="reset fixture")
+        await db.refresh(user, ["mfa"])
+        assert not user.mfa.enabled and not user.mfa.recovery_code_hashes
+        await db.delete(user.mfa)
+        await db.commit()
+        await post("enroll", 200)
+        await post("confirm", 401, code="invalid")
+        user.is_active = False
+        await db.commit()
+        assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_mfa_replay_counter(app):
+    import pyotp
+
+    from app.services.auth import SecretBox, load_user, verify_mfa_code
+
+    async with app.state.sessionmaker() as db:
+        credential = (await load_user(db, app.state.test_admin["id"])).mfa
+        box = SecretBox(app.state.settings.secret_key)
+        code = pyotp.TOTP(app.state.test_admin["secret"]).now()
+        ok, counter, _ = verify_mfa_code(credential, box, code)
+        assert ok
+        credential.last_totp_counter = counter
+        assert not verify_mfa_code(credential, box, code)[0]
+        assert not verify_mfa_code(credential, box, "12345678")[0]

@@ -127,7 +127,7 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
                 )
             return {"ok": True}
         message = update.message
-        if message is None or not message.text:
+        if message is None or not (message.text or "").strip():
             return {"ok": True}
         command = message.text.split(maxsplit=1)[0].split("@", 1)[0]
         if command not in {"/start", "/help", "/status"}:
@@ -164,7 +164,7 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
             permissions = {
                 permission.code for role in link.user.roles for permission in role.permissions
             }
-            if "dashboard:read" not in permissions:
+            if not link.user.is_active or "dashboard:read" not in permissions:
                 await bot.send_message(message.chat.id, "Недостаточно прав для команды /status.")
                 return {"ok": True}
             await add_audit(

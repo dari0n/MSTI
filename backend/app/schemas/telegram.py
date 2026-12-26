@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.services.categories import CATEGORIES
 from app.services.post_template import validate_template
@@ -29,7 +29,7 @@ class VendorProductIn(BaseModel):
 class ChatSettingsIn(BaseModel):
     daily_at: str = Field(default="", pattern=r"^(([01][0-9]|2[0-3]):[0-5][0-9])?$")
     edit_updates: bool = Field(default=False, strict=True)
-    post_template: str = Field(default="",max_length=1000)
+    post_template: str = Field(default="", max_length=1000)
     check_template = field_validator("post_template")(validate_template)
 
     language: str = Field(default="ru", min_length=2, max_length=10)
@@ -134,5 +134,5 @@ class PublicationOut(BaseModel):
 
 
 class BlockChatRequest(BaseModel):
-    blocked_until: datetime
+    blocked_until: AwareDatetime
     reason: str = Field(min_length=3, max_length=1000)
