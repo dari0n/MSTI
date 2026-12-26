@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { scheduleQuery } from '@/lib/telegram'
+import { TelegramPreview } from './TelegramPreview'
 import { Send } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { api, errorMessage } from '@/lib/api'
@@ -47,6 +49,7 @@ export function AutoPosts() {
       </span>
     </button>
     <p className="text-xs leading-5 text-muted-foreground">Только при первом появлении записи. Посты уйдут в разрешённые автоматические чаты по их фильтрам. Без оценки CVSS требуется согласование.</p>
+    {settings?.values['telegram.quiet_hours']?.enabled&&<p className="text-xs">Тихие часы · {settings.values['telegram.quiet_hours'].start}–{settings.values['telegram.quiet_hours'].end} · {settings.values['system.timezone']}</p>}
     {stopped && <p className="text-xs">Отправка остановлена в настройках Telegram.</p>}
     {missing && <p className="text-xs">Сначала подключите токен Telegram-бота.</p>}
     {error && <p role="alert">{error}</p>}
@@ -63,6 +66,7 @@ const statuses: Record<string,string> = {
 export function TelegramPost({ id, version }: { id: string; version: number }) {
   const allowed = useAuth().user?.permissions.includes('telegram:write')
   const [options, setOptions] = useState<Destination[]>()
+  const [when,setWhen]=useState('')
   const [draft,setDraft] = useState<string>()
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
@@ -88,8 +92,11 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     setBusy(true)
     setError('')
     try {
-      const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review, draft === undefined ? undefined : {draft:chat.text.split('\n')[0]+'\n'+draft})
-      setStatus((statuses[result.status] ?? result.status) + (result.duplicate ? ' · повтор не создавался' : ''))
+      const schedule=scheduleQuery(when)
+      if(schedule===null){setError('Выберите корректное время в будущем.');return}
+      const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review + schedule, draft === undefined ? undefined : {draft:chat.text.split('\n')[0]+'\n'+draft})
+      if(result.status==='SCHEDULED')setStatus('Запланировано на '+new Date(when).toLocaleString('ru-RU'))
+      else setStatus((statuses[result.status] ?? result.status) + (result.duplicate ? ' · повтор не создавался' : ''))
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
@@ -103,14 +110,14 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     }}>Обновить список чатов</Button>}
     {options?.length === 0 && <p>Нет подходящих чатов. Проверьте глобальную отправку, разрешения чатов и фильтры.</p>}
     {!!options?.length && <select disabled={busy} aria-label="Чат Telegram" className="w-full rounded-md border bg-card p-2"
-      value={selected} onChange={e => { setSelected(e.target.value); setDraft(undefined); setStatus(''); setError('') }}>
+      value={selected} onChange={e => { setSelected(e.target.value); setWhen(''); setDraft(undefined); setStatus(''); setError('') }}>
       <option value="">Выберите чат Telegram</option>
       {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
     </select>}
     {chat && <>
       <details>
         <summary className="cursor-pointer text-xs text-primary">Предпросмотр · MarkdownV2</summary>
-        <div className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/40 p-4 text-xs leading-5 first-line:font-bold"><strong>{chat.text.split('\n')[0]}</strong>{'\n'}{draft ?? chat.text.split('\n').slice(1).join('\n')}</div>
+        <TelegramPreview title={chat.title} text={draft===undefined?chat.text:chat.text.split('\n')[0]+'\n'+draft} time={when.replace('T',' ')}/>
         {!chat.review && <div className="mt-3 space-y-2">
           <label className="text-xs" htmlFor="post-draft">Изменить только этот пост</label>
           <textarea id="post-draft" rows={8} disabled={busy||!!status} className="w-full rounded border bg-card p-3 text-xs" maxLength={3999-chat.text.split('\n')[0].length}
@@ -119,8 +126,15 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
         </div>}
         {chat.review && <p className="mt-2 text-xs">Для согласования используется сохранённый текст заявки.</p>}
       </details>
+      {!chat.review&&<details className="text-xs">
+        <summary className="cursor-pointer text-primary">Отложить публикацию{when?' · '+when.replace('T',' '):''}</summary>
+        <label className="mt-2 block">Время устройства · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+          <input type="datetime-local" disabled={busy||!!status} className="mt-1 w-full rounded border bg-background p-2" value={when} onChange={e=>setWhen(e.target.value)}/></label>
+        <button disabled={busy||!!status} className="mt-2 text-primary" onClick={()=>setWhen('')}>Очистить дату</button>
+        <p className="mt-2 text-muted-foreground">Тихие часы могут сдвинуть отправку. Если карточка изменится, пост будет заблокирован.</p>
+      </details>}
       <Button className="w-full" disabled={busy || !!status} onClick={send}>
-        {busy ? 'Обработка…' : chat.review ? 'На модерацию' : 'Отправить пост'}
+        {busy ? 'Обработка…' : chat.review ? 'На модерацию' : when ? 'Запланировать' : 'Отправить пост'}
       </Button>
     </>}
     {status && <p role="status">{status}</p>}

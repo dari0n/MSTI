@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/badge'
 
 const labels: Record<string, string> = {
-  SENT: 'Доставлено', PENDING: 'В очереди', RETRY_SCHEDULED: 'Повтор', SENDING: 'Отправка',
+  CANCELLED: 'Отменено', SENT: 'Доставлено', PENDING: 'В очереди', RETRY_SCHEDULED: 'Повтор', SENDING: 'Отправка',
   FAILED: 'Ошибка', BLOCKED: 'Заблокировано', ENABLED: 'Разрешён', DISABLED: 'Отключён',
   QUEUED: 'В очереди', RUNNING: 'Выполняется', SUCCEEDED: 'Завершено',
   HEALTHY: 'Работает', ERROR: 'Ошибка', NEVER_RUN: 'Не запускался',

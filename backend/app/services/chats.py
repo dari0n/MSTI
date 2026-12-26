@@ -43,6 +43,8 @@ def chat_to_out(chat: TelegramChat) -> TelegramChatOut:
             asset_relevance=settings.asset_relevance_filter,
             exploit_intelligence=settings.exploit_filter,
             weekly_digest=settings.weekly_digest_settings,
+            daily_at=settings.daily_at or "",
+            edit_updates=bool(settings.edit_updates),
             post_template=settings.post_template or "",
             publication_mode=settings.publication_mode,
             publication_frequency_seconds=settings.publication_frequency_seconds,
@@ -172,6 +174,10 @@ def _apply_settings(settings: TelegramChatSettings, payload: ChatSettingsIn) -> 
     settings.asset_relevance_filter = payload.asset_relevance
     settings.exploit_filter = payload.exploit_intelligence
     settings.weekly_digest_settings = payload.weekly_digest
+    if "daily_at" in payload.model_fields_set:
+        settings.daily_at = payload.daily_at
+    if "edit_updates" in payload.model_fields_set:
+        settings.edit_updates = payload.edit_updates
     if "post_template" in payload.model_fields_set:
         settings.post_template = payload.post_template
     settings.publication_mode = payload.publication_mode
@@ -393,6 +399,30 @@ async def list_publications(
     output = []
     for item in result.scalars().all():
         publication = PublicationOut.model_validate(item)
+        publication.scheduled = bool(item.payload.get("scheduled_at"))
+        publication.edited = bool(item.payload.get("edit_id"))
         publication.subject = str(item.payload.get("subject") or "") or None
         output.append(publication)
     return output
+
+
+async def cancel_scheduled(db, publication_id, actor):
+    item = await db.scalar(
+        select(Publication).where(Publication.id == publication_id).with_for_update()
+    )
+    if not item:
+        raise not_found("Publication")
+    if item.status != "PENDING" or not item.payload.get("scheduled_at"):
+        raise conflict("NOT_SCHEDULED", "Отправка уже началась или пост не запланирован.")
+    item.status = "CANCELLED"
+    # Preserve the history while allowing a replacement for the same revision.
+    item.delivery_key = f"cancelled:{item.id}"
+    await add_audit(
+        db,
+        actor_user_id=actor,
+        action="telegram.schedule.cancel",
+        target_type="telegram_publication",
+        target_id=str(item.id),
+    )
+    await db.commit()
+    return {"status": item.status}

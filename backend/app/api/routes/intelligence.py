@@ -244,6 +244,7 @@ async def publish_post(
     _: VulnerabilityRead,
     context: TelegramWrite,
     review_only: bool = False,
+    scheduled_at: AwareDatetime | None = None,
     draft: Annotated[str | None, Body(embed=True, min_length=1, max_length=4000)] = None,
 ):
     return await send_post(
@@ -255,6 +256,7 @@ async def publish_post(
         context.user.id,
         review_only,
         draft,
+        scheduled_at,
     )
 
 

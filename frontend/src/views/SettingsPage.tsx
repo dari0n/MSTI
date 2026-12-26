@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+import { QuietHours } from '@/components/QuietHours'
 import { KeyRound, LoaderCircle, RotateCcw, Save, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -70,6 +71,8 @@ export default function SettingsPage() {
         <div><div className="text-sm font-medium">Глобальная отправка</div><p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">При отключении publisher не вызывает Telegram API. Уже поставленные задачи остаются в durable outbox и блокируются при повторной проверке.</p></div>
         <button type="button" role="switch" aria-checked={enabled} aria-label="Глобальная отправка" onClick={() => setDialog('publish')} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-200 ${enabled ? 'bg-primary' : 'bg-secondary'}`}><span className={`absolute left-0 top-1 h-5 w-5 rounded-full bg-[#eef5ef] transition-transform duration-200 ${enabled ? 'translate-x-6' : 'translate-x-1'}`} /></button>
       </div>
+      <QuietHours values={settings.values} canWrite={!!user?.permissions.includes('settings:write')}
+        save={hours=>update({'telegram.quiet_hours':hours},'Изменение тихих часов Telegram')}/>
       <div className={`border-t px-5 py-3 text-xs ${enabled ? 'border-primary/20 bg-primary/[.035] text-primary' : 'border-destructive/30 bg-destructive/[.06] text-[#f3a49e]'}`}>{enabled ? 'Публикации разрешены глобально. Доставка возможна только в включённые чаты.' : 'Глобальная остановка активна. Новые и существующие публикации блокируются.'}</div>
     </section>
     <section className="panel">

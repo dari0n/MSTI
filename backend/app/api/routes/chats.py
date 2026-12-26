@@ -17,6 +17,7 @@ from app.schemas.telegram import (
 from app.services.auth import AuthContext
 from app.services.chats import (
     block_chat,
+    cancel_scheduled,
     create_chat,
     create_test_publication,
     get_chat,
@@ -168,3 +169,8 @@ async def publications_route(
     offset: int = Query(default=0, ge=0),
 ):
     return await list_publications(db, limit=limit, offset=offset)
+
+
+@router.post("/publications/{publication_id}/cancel")
+async def cancel_scheduled_route(publication_id: UUID, db: DB, context: TelegramWrite):
+    return await cancel_scheduled(db, publication_id, context.user.id)

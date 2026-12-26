@@ -17,10 +17,12 @@ from sqlalchemy.orm import selectinload
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.models.base import utcnow
+from app.models.intelligence import Vulnerability
 from app.models.system import Operation
 from app.models.telegram import Publication, PublicationHistory, TelegramChat
 from app.services.chats import publishing_globally_enabled
-from app.services.intelligence_publications import auto_first_enabled
+from app.services.intelligence_publications import auto_first_enabled, candidates
+from app.services.telegram_schedule import DIGEST, queue_digests, schedule
 
 logger = get_logger(__name__)
 
@@ -86,7 +88,11 @@ async def deliver_publication(
         .with_for_update()
     )
     publication = result.scalar_one()
-    if publication.status == "SENT":
+    now = utcnow()
+    due = publication.next_attempt_at
+    if publication.status not in {"PENDING", "RETRY_SCHEDULED"} or (
+        due and (due if due.tzinfo else due.replace(tzinfo=now.tzinfo)) > now
+    ):
         return publication
     chat = publication.chat
     globally_enabled = await publishing_globally_enabled(db)
@@ -98,6 +104,26 @@ async def deliver_publication(
         and (not await auto_first_enabled(db) or chat.settings.publication_mode != "AUTOMATIC")
     ):
         blocked_reason = "Automatic publishing disabled"
+    if publication.kind == DIGEST and (
+        chat.settings.publication_mode != "AUTOMATIC"
+        or not chat.settings.daily_at
+        or chat.settings.daily_at != publication.payload["daily_at"]
+    ):
+        blocked_reason = "Digest disabled or changed"
+    if publication.payload.get("edit_id") or publication.payload.get("scheduled_at"):
+        current = await db.get(
+            Vulnerability, UUID(publication.payload["vulnerability_id"]), populate_existing=True
+        )
+        if not current or current.version != publication.payload["revision"]:
+            blocked_reason = "Card changed before delivery"
+        elif chat.settings.publication_mode != "AUTOMATIC" or (
+            publication.payload.get("edit_id") and not chat.settings.edit_updates
+        ):
+            blocked_reason = "Channel automation changed"
+        elif not blocked_reason:
+            eligible = [not review async for _, _, review in candidates(db, current, chat.id)]
+            if not any(eligible):
+                blocked_reason = "Channel filters changed before delivery"
     if blocked_reason:
         publication.status = "BLOCKED"
         publication.last_error = blocked_reason
@@ -116,6 +142,11 @@ async def deliver_publication(
             publication_id=str(publication.id),
             reason=blocked_reason,
         )
+        return publication
+
+    _, quiet = await schedule(db, utcnow())
+    if quiet:
+        await db.commit()
         return publication
 
     if publication.attempt_count >= settings.publisher_max_attempts:
@@ -145,13 +176,20 @@ async def deliver_publication(
         if publication.payload.get("parse_mode") == "MarkdownV2":
             text = format_telegram_post(text)
             options["parse_mode"] = "MarkdownV2"
-        message = await active_bot.send_message(chat_id=chat.telegram_chat_id, text=text, **options)
+        if edit_id := publication.payload.get("edit_id"):
+            message = await active_bot.edit_message_text(
+                chat_id=chat.telegram_chat_id, message_id=edit_id, text=text, **options
+            )
+        else:
+            message = await active_bot.send_message(
+                chat_id=chat.telegram_chat_id, text=text, **options
+            )
         publication.status = "SENT"
-        publication.telegram_message_id = message.message_id
+        publication.telegram_message_id = edit_id or message.message_id
         publication.sent_at = utcnow()
         publication.last_error = None
         history.status = "SENT"
-        history.response_metadata = {"message_id": message.message_id}
+        history.response_metadata = {"message_id": publication.telegram_message_id}
         await _finish_operation(db, publication, "SUCCEEDED", None)
         await db.commit()
         logger.info(
@@ -214,13 +252,18 @@ async def _finish_operation(
 
 async def dispatch_pending(db: AsyncSession, settings: Settings) -> int:
     now = utcnow()
+    local, quiet = await schedule(db, now)
+    enabled = await publishing_globally_enabled(db)
+    if enabled:
+        await queue_digests(db, local)
+        await db.commit()
+        if quiet:
+            return 0
     result = await db.execute(
         select(Publication.id)
         .where(
-            or_(
-                Publication.status == "PENDING",
-                (Publication.status == "RETRY_SCHEDULED") & (Publication.next_attempt_at <= now),
-            )
+            Publication.status.in_(["PENDING", "RETRY_SCHEDULED"]),
+            or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
         )
         .order_by(Publication.created_at)
         .limit(settings.publisher_batch_size)

@@ -362,3 +362,199 @@ async def test_custom_chat_template(app, client, admin_auth, monkeypatch):
         auto = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
         assert auto.payload["text"].endswith("#SOC")
         assert str(other.id) == auto.payload["vulnerability_id"]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "hour", "expected"),
+    [
+        ("23:00", "08:00", 23, True),
+        ("23:00", "08:00", 0, True),
+        ("23:00", "08:00", 8, False),
+        ("10:00", "14:00", 9, False),
+        ("10:00", "14:00", 12, True),
+        ("10:00", "14:00", 14, False),
+    ],
+)
+def test_quiet_boundaries(start, end, hour, expected):
+    from app.services.telegram_schedule import QuietHours
+
+    assert (
+        QuietHours(enabled=True, start=start, end=end).active(utcnow().replace(hour=hour, minute=0))
+        is expected
+    )
+
+
+async def test_quiet_api(client, admin_auth):
+    url = "/api/v1/settings"
+    assert (await client.get(url)).json()["values"]["telegram.quiet_hours"]["enabled"] is False
+    for value in [
+        {"telegram.quiet_hours": {"enabled": True, "start": "24:00"}},
+        {"telegram.quiet_hours": {"enabled": "false"}},
+        {"telegram.quiet_hours": {"start": "09:00", "end": "09:00"}},
+        {"system.timezone": "Bad/Zone"},
+    ]:
+        assert (
+            await client.patch(url, headers=admin_auth, json={"values": value, "reason": "invalid"})
+        ).status_code == 422
+    values = {
+        "system.timezone": "Europe/Moscow",
+        "telegram.quiet_hours": {"enabled": True, "start": "21:30", "end": "07:00"},
+    }
+    result = await client.patch(url, headers=admin_auth, json={"values": values, "reason": "test"})
+    assert result.json()["values"]["telegram.quiet_hours"] == values["telegram.quiet_hours"]
+
+
+async def test_quiet_delivery_and_retry(app, monkeypatch):
+    from app.services import publisher
+
+    now = utcnow().replace(hour=21, minute=0)
+    monkeypatch.setattr(publisher, "utcnow", lambda: now)
+    bot = FakeBot()
+    async with app.state.sessionmaker() as db:
+        db.add_all(
+            [
+                _chat(-101, "quiet", []),
+                SystemSetting(key="system.timezone", value="Europe/Moscow"),
+                SystemSetting(key="telegram.quiet_hours", value={"enabled": True}),
+            ]
+        )
+        await _ingest(db, "CVE-2099-0111", 8, [])
+        await db.commit()
+        pub = await db.scalar(select(Publication))
+        assert await publisher.dispatch_pending(db, app.state.settings) == 0
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        assert pub.attempt_count == 0 and not bot.calls
+        pub.status = "RETRY_SCHEDULED"
+        pub.next_attempt_at = now - timedelta(seconds=1)
+        await db.commit()
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        assert not bot.calls
+        now += timedelta(hours=8)
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        assert len(bot.calls) == 1
+
+
+async def test_daily_summary_unique(app):
+    from app.services.telegram_schedule import queue_digests
+
+    now = utcnow().replace(hour=11)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-102, "daily", [])
+        chat.settings.daily_at = "09:00"
+        db.add(chat)
+        await _ingest(db, "CVE-2099-0112", 9, [])
+        pub = await db.scalar(select(Publication))
+        pub.status = "SENT"
+        pub.sent_at = now - timedelta(days=1)
+        await db.commit()
+        await queue_digests(db, now.replace(hour=8))
+        assert not await db.scalar(select(Publication).where(Publication.kind == "DAILY_DIGEST"))
+        for _ in range(2):
+            await queue_digests(db, now)
+        digest = (
+            await db.scalars(select(Publication).where(Publication.kind == "DAILY_DIGEST"))
+        ).one()
+        assert "CVE-2099-0112" in digest.payload["text"]
+        chat.settings.daily_at = ""
+        await db.commit()
+        bot = FakeBot()
+        await deliver_publication(db, app.state.settings, digest.id, bot=bot)
+        assert digest.status == "BLOCKED" and not bot.calls
+
+
+async def test_edit_auto_only(app):
+    from unittest.mock import AsyncMock
+
+    bot = FakeBot()
+    bot.edit_message_text = AsyncMock(return_value=True)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-103, "edits", [])
+        chat.settings.edit_updates = True
+        db.add(chat)
+        await _ingest(db, "CVE-2099-0113", 9, [])
+        await db.commit()
+        pub = await db.scalar(select(Publication))
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        await _ingest(db, "CVE-2099-0113", 8, [], summary="Revised")
+        await db.commit()
+        edit = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
+        await deliver_publication(db, app.state.settings, edit.id, bot=bot)
+        assert len(bot.calls) == 1
+        assert bot.edit_message_text.await_args.kwargs["message_id"] == 778
+        assert "HIGH" in bot.edit_message_text.await_args.kwargs["text"]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_schedule_manual(app, client, admin_auth, monkeypatch, stale):
+    from app.services import publisher
+
+    bot = FakeBot()
+    now = utcnow()
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-104, "schedule", [])
+        db.add(chat)
+        setting = await db.scalar(
+            select(SystemSetting).where(SystemSetting.key == "telegram.auto_first")
+        )
+        setting.value = False
+        record = await _ingest(db, "CVE-2099-0114", 9, [])
+        await db.commit()
+        url = f"/api/v1/vulnerabilities/{record.id}/telegram"
+        params = {
+            "version": record.version,
+            "chat_id": str(chat.id),
+            "scheduled_at": now.isoformat(),
+        }
+        assert (await client.post(url, params=params, headers=admin_auth)).status_code == 409
+        params["scheduled_at"] = (now + timedelta(hours=2)).isoformat()
+        result = await client.post(url, params=params, headers=admin_auth)
+        assert result.json()["status"] == "SCHEDULED"
+        pub = await db.scalar(select(Publication))
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        assert not bot.calls and pub.attempt_count == 0
+        if stale:
+            record.version += 1
+            await db.commit()
+        monkeypatch.setattr(publisher, "utcnow", lambda: now + timedelta(hours=3))
+        await deliver_publication(db, app.state.settings, pub.id, bot=bot)
+        assert pub.status == ("BLOCKED" if stale else "SENT")
+        assert len(bot.calls) == int(not stale)
+
+
+async def test_cancel_before_delivery(app, client, admin_auth):
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-106, "cancel", [])
+        db.add(chat)
+        await db.flush()
+        item = Publication(
+            chat_id=chat.id,
+            delivery_key="schedule",
+            kind="VULNERABILITY_ALERT",
+            payload={"scheduled_at": utcnow().isoformat()},
+        )
+        db.add(item)
+        await db.commit()
+        url = f"/api/v1/telegram/publications/{item.id}/cancel"
+        assert (await client.post(url)).status_code == 403
+        assert (await client.post(url, headers=admin_auth)).json()["status"] == "CANCELLED"
+        assert (await client.post(url, headers=admin_auth)).status_code == 409
+        bot = FakeBot()
+        await deliver_publication(db, app.state.settings, item.id, bot=bot)
+        assert not bot.calls
+
+
+async def test_auto_update_while_waiting(app):
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-108, "waiting", [])
+        chat.settings.edit_updates = True
+        db.add(chat)
+        await _ingest(db, "CVE-2099-0117", 9, [])
+        await db.commit()
+        await _ingest(db, "CVE-2099-0117", 8, [], summary="new score")
+        await db.commit()
+        item = (await db.scalars(select(Publication))).one()
+        assert item.payload["severity"] == "HIGH"
+        assert not item.payload.get("edit_id")
+        bot = FakeBot()
+        await deliver_publication(db, app.state.settings, item.id, bot=bot)
+        assert len(bot.calls) == 1 and "HIGH" in bot.calls[0]["text"]

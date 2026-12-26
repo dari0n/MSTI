@@ -1,4 +1,5 @@
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
@@ -10,18 +11,21 @@ from app.models.system import SystemSetting
 from app.schemas.system import SettingsOut, SettingsUpdate
 from app.services.audit import add_audit
 from app.services.auth import AuthContext
+from app.services.telegram_schedule import QuietHours
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 SettingsRead = Annotated[AuthContext, Depends(require_permission(permissions.SETTINGS_READ))]
 SettingsWrite = Annotated[AuthContext, Depends(require_permission(permissions.SETTINGS_WRITE))]
 
 ALLOWED_SETTINGS = {
+    "telegram.quiet_hours": dict,
     "telegram.auto_first": bool,
     "telegram.publishing_enabled": bool,
     "system.timezone": str,
     "news.language": str,
 }
 DEFAULTS = {
+    "telegram.quiet_hours": QuietHours().model_dump(),
     "telegram.auto_first": False,
     "telegram.publishing_enabled": True,
     "system.timezone": "Europe/Amsterdam",
@@ -60,6 +64,18 @@ async def update_settings_route(
                 422, "INVALID_SETTING", "Invalid setting", f"Unsupported key or value type: {key}"
             )
     for key, value in payload.values.items():
+        try:
+            if key == "system.timezone":
+                ZoneInfo(value)
+            if key == "telegram.quiet_hours":
+                value = QuietHours.model_validate(value).model_dump()
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise AppError(
+                422,
+                "INVALID_SCHEDULE",
+                "Invalid schedule",
+                "Проверьте часовой пояс и границы тихих часов.",
+            ) from exc
         setting = await db.scalar(
             select(SystemSetting).where(SystemSetting.key == key).with_for_update()
         )

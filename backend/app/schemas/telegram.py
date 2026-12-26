@@ -27,6 +27,8 @@ class VendorProductIn(BaseModel):
 
 
 class ChatSettingsIn(BaseModel):
+    daily_at: str = Field(default="", pattern=r"^(([01][0-9]|2[0-3]):[0-5][0-9])?$")
+    edit_updates: bool = Field(default=False, strict=True)
     post_template: str = Field(default="",max_length=1000)
     check_template = field_validator("post_template")(validate_template)
 
@@ -117,6 +119,8 @@ class PublicationOut(BaseModel):
     chat_id: UUID
     delivery_key: str
     kind: str
+    scheduled: bool = False
+    edited: bool = False
     subject: str | None = None
     status: str
     publication_reason: str

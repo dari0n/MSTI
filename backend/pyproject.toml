@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "MailSec Intelligence backend"
 requires-python = ">=3.12"
 dependencies = [
+  "tzdata>=2024.1",
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.34,<1",
   "sqlalchemy[asyncio]>=2.0,<2.1",

@@ -1,3 +1,4 @@
+from datetime import UTC
 from uuid import UUID
 
 from sqlalchemy import select
@@ -264,8 +265,37 @@ async def enqueue_vulnerability_notifications(
     created = []
     automatic = first_seen and await auto_first_enabled(db)
     async for chat, payload, requires_review in candidates(db, vulnerability, target):
+        pending = None
         if not requires_review and not (target or automatic):
-            continue
+            if not chat.settings.edit_updates or not await auto_first_enabled(db):
+                continue
+            original = await db.scalar(
+                select(Publication)
+                .where(
+                    Publication.chat_id == chat.id,
+                    Publication.kind == ALERT_KIND,
+                    Publication.status.in_(["SENT", "PENDING", "RETRY_SCHEDULED"]),
+                    Publication.payload["vulnerability_id"].as_string() == str(vulnerability.id),
+                    Publication.payload["automatic_first"].as_boolean().is_(True),
+                )
+                .order_by(Publication.created_at.desc())
+                .with_for_update()
+                .limit(1)
+            )
+            if (
+                not original
+                or original.payload["revision"] >= vulnerability.version
+                or (original.status == "SENT" and original.payload["text"] == payload["text"])
+            ):
+                continue
+            if original.status == "SENT":
+                if not original.telegram_message_id:
+                    continue
+                payload["edit_id"] = original.telegram_message_id
+            else:
+                pending = original
+                if original.payload.get("edit_id"):
+                    payload["edit_id"] = original.payload["edit_id"]
         severity = payload["severity"]
         raw_score = vulnerability.cve.cvss_score if vulnerability.cve else None
         delivery_key = intelligence_delivery_key(chat.id, vulnerability)
@@ -338,6 +368,13 @@ async def enqueue_vulnerability_notifications(
                 raise conflict("POST_HEADER", "Обновите карточку и сохраните исходный заголовок.")
             payload["text"] = draft
         payload["automatic_first"] = target is None
+        if pending:
+            # Coalesce revisions while a post waits through quiet hours or a retry.
+            pending.payload = payload
+            pending.delivery_key = delivery_key
+            pending.publication_reason = f"Updated queued alert to revision {vulnerability.version}"
+            await db.flush()
+            continue
         publication = Publication(
             chat_id=chat.id,
             delivery_key=delivery_key,
@@ -392,7 +429,15 @@ async def post_options(db, vulnerability_id):
 
 
 async def send_post(
-    db, settings, vulnerability_id, chat_id, version, actor, review_only, draft=None
+    db,
+    settings,
+    vulnerability_id,
+    chat_id,
+    version,
+    actor,
+    review_only,
+    draft=None,
+    scheduled_at=None,
 ):
     from app.services.publisher import deliver_publication
 
@@ -416,12 +461,26 @@ async def send_post(
         and cvss_severity(record.cve.cvss_score) is not None
     ):
         raise conflict("CHAT_CHANGED", "Изменился режим чата. Откройте предпросмотр заново.")
+    if scheduled_at:
+        if scheduled_at <= utcnow():
+            raise conflict("INVALID_TIME", "Выберите время в будущем.")
+        if (
+            chat.settings.publication_mode != "AUTOMATIC"
+            or not record.cve
+            or cvss_severity(record.cve.cvss_score) is None
+        ):
+            raise conflict("REVIEW_REQUIRED", "Для этого поста требуется согласование.")
     if not settings.telegram_bot_token:
         raise conflict("BOT_MISSING", "Не настроен токен бота Telegram.")
     queued = await enqueue_vulnerability_notifications(
         db, record, target=chat_id, actor=actor, draft=draft
     )
     if queued:
+        if scheduled_at:
+            queued[0].next_attempt_at = scheduled_at.astimezone(UTC)
+            queued[0].payload = {**queued[0].payload, "scheduled_at": scheduled_at.isoformat()}
+            await db.commit()
+            return {"status": "SCHEDULED", "scheduled_at": scheduled_at}
         publication_id = queued[0].id
         await db.commit()
         result = await deliver_publication(db, settings, publication_id)

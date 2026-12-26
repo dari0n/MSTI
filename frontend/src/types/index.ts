@@ -53,6 +53,8 @@ export interface VendorProduct {
 }
 
 export interface ChatSettings {
+  daily_at?: string
+  edit_updates?: boolean
   post_template?: string
   language: string
   severity: string[]
@@ -104,6 +106,8 @@ export interface Publication {
   publication_reason: string
   telegram_message_id: number | null
   attempt_count: number
+  scheduled?: boolean
+  edited?: boolean
   next_attempt_at: string | null
   sent_at: string | null
   last_error: string | null
@@ -175,6 +179,7 @@ export interface DashboardSummary {
 export interface Settings {
   values: {
     'telegram.publishing_enabled': boolean
+    'telegram.quiet_hours': {enabled:boolean;start:string;end:string}
     'telegram.auto_first': boolean
     'system.timezone': string
     'news.language': string

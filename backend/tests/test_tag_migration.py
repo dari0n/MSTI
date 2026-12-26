@@ -34,7 +34,10 @@ def test_backfill(tmp_path):
             )
         db.commit()
         migrate("stamp", "b1af53ec2749")
-        migrate("upgrade", "73acd189c210")
+        migrate("upgrade", "ab41d5732e51")
+        assert db.execute(
+            "SELECT daily_at, edit_updates FROM telegram_chat_settings"
+        ).fetchone() == ("", 0)
         assert db.execute("SELECT post_template FROM telegram_chat_settings").fetchone() == ("",)
         assert db.execute("SELECT key FROM vulnerability_tags").fetchall() == [("mail",)]
         migrate("downgrade", "b1af53ec2749")

@@ -1,3 +1,4 @@
+import { TelegramPreview } from './TelegramPreview'
 import { useRef } from 'react'
 
 const fields = {
@@ -34,6 +35,8 @@ export function PostTemplate({value,change}:{value:string; change:(value:string)
       <div className="flex gap-4 text-primary">
         <button type="button" onClick={()=>change('')}>Стандартный</button>
         <button type="button" onClick={()=>edit('{cvss}\n{products}\n{sources}')}>Короткий</button>
+        <button type="button" onClick={()=>edit('{products}\n{versions}\n\n{advice}\n{sources}')}>Для администраторов</button>
+        <button type="button" onClick={()=>edit('{title}\n{date}\n{cvss}\n\n{summary}\n{sources}')}>Бюллетень</button>
         <button type="button" onClick={()=>edit('')}>Очистить</button>
       </div>
       <div className="flex flex-wrap gap-1">{Object.entries(fields).map(([k,[name]])=>
@@ -41,9 +44,9 @@ export function PostTemplate({value,change}:{value:string; change:(value:string)
       <textarea ref={ref} aria-label="Шаблон поста" className="w-full rounded border bg-card p-3 font-mono" rows={7} maxLength={989}
         value={body} onChange={e=>edit(e.target.value)} />
       <p>Пример на условных данных</p>
-      <div className="whitespace-pre-wrap break-words rounded-lg bg-secondary/40 p-3 leading-5 first-line:font-bold">
+      <TelegramPreview text=
         {('{heading}\n\n'+body).replace(/\{([^{}]+)\}/g,(token,key)=>Object.hasOwn(example,key)?example[key]:token).replace(/\n{3,}/g,'\n\n')}
-      </div>
+      />
     </div>
   </details>
 }

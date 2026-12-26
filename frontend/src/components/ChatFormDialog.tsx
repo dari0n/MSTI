@@ -31,6 +31,8 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
   const [categories, setCategories] = useState<string[]>([])
   const [vendorProducts, setVendorProducts] = useState<VendorProduct[]>([])
   const [mode, setMode] = useState<'AUTOMATIC' | 'APPROVAL_REQUIRED'>('APPROVAL_REQUIRED')
+  const [daily,setDaily]=useState('')
+  const [edits,setEdits]=useState(false)
   const [template,setTemplate] = useState('')
   const [frequency, setFrequency] = useState(60)
   const [busy, setBusy] = useState(false)
@@ -44,6 +46,8 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
     setCategories(chat?.settings.categories || [])
     setVendorProducts(chat?.settings.vendor_products || [])
     setMode(chat?.settings.publication_mode || 'APPROVAL_REQUIRED')
+    setDaily(chat?.settings.daily_at||'')
+    setEdits(!!chat?.settings.edit_updates)
     setTemplate(chat?.settings.post_template || '')
     setFrequency(chat?.settings.publication_frequency_seconds ?? 60)
     setError('')
@@ -55,7 +59,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
       if (chat) {
         await api.patch(`/telegram/chats/${chat.id}`, {
           title, description: description || null,
-          settings: { ...chat.settings, post_template:template, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
+          settings: { ...chat.settings, daily_at:mode==='AUTOMATIC'?daily:'', edit_updates:mode==='AUTOMATIC'&&edits, post_template:template, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
         }, { 'If-Match': `"${chat.resource_version}"` })
         toast.success('Настройки чата обновлены')
       } else {
@@ -79,6 +83,13 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
         <CategoryFilterField value={categories} onChange={setCategories} />
         <ProductFilterField value={vendorProducts} onChange={setVendorProducts} />
         <div className="grid min-w-0 gap-5 sm:grid-cols-2"><div className="min-w-0"><Label htmlFor="mode" className="field-label">Режим публикации</Label><select id="mode" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} className="h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-xs"><option value="APPROVAL_REQUIRED">Требуется подтверждение</option><option value="AUTOMATIC">Автоматически</option></select>{mode === 'AUTOMATIC' && <p className="mt-2 text-[11px] leading-5 text-muted-foreground">Автоматически отправляются только записи с официальным CVSS, совпадающим с выбранными уровнями. Без CVSS запись попадёт на модерацию, но не будет отправлена автоматически.</p>}</div><div className="min-w-0"><Label htmlFor="frequency" className="field-label">Интервал, секунд</Label><Input id="frequency" type="number" min={0} max={86400} required value={frequency} onChange={(e) => setFrequency(Number(e.target.value))} className="h-11 bg-card" /></div></div>
+        {mode==='AUTOMATIC'&&<div className="space-y-3 rounded-lg border p-4 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!daily} onChange={e=>setDaily(e.target.checked?'09:00':'')}/>Ежедневный дайджест</label>
+          {daily&&<label className="flex flex-wrap items-center gap-2 text-xs">Публикации за вчера · часовой пояс MSTI
+            <input type="time" className="rounded border bg-background p-2" value={daily} onChange={e=>setDaily(e.target.value)}/></label>}
+          <label className="flex items-center gap-2"><input type="checkbox" checked={edits} onChange={e=>setEdits(e.target.checked)}/>Обновлять отправленные автопосты</label>
+          <p className="text-xs text-muted-foreground">Бот исправит исходное сообщение при изменении карточки. Требуется включённая автопубликация. Ручные посты остаются без изменений.</p>
+        </div>}
       </>}
     </div>
     {error && <div role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-[#f3a49e]">{error}</div>}
