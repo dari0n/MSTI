@@ -105,7 +105,7 @@ class CVERecord(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "cve_records"
 
     vulnerability_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("vulnerabilities.id", ondelete="CASCADE"), unique=True
+        ForeignKey("vulnerabilities.id", ondelete="CASCADE"), unique=True, index=True
     )
     cve_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     cve_status: Mapped[str | None] = mapped_column(String(50))

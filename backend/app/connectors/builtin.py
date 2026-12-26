@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import getproxies_environment, proxy_bypass_environment
 
 import feedparser
 import httpx
@@ -902,7 +903,6 @@ class RSSAtomConnector:
 
     async def fetch(self, client, config, checkpoint):
         url, host, max_entries = feed_settings(config)
-        await ensure_public_dns(host)
         checkpoint = checkpoint or {}
         headers = {
             "Accept": (
@@ -913,7 +913,28 @@ class RSSAtomConnector:
             headers["If-None-Match"] = checkpoint["etag"]
         if checkpoint.get("last_modified"):
             headers["If-Modified-Since"] = checkpoint["last_modified"]
-        content, status, response_headers = await fetch_text(client, url, headers=headers)
+        try:
+            await ensure_public_dns(host)
+        except ConnectorError as exc:
+            # Only the built-in, immutable HTTPS endpoint may use proxy-side DNS.
+            # A private DNS answer or a configurable feed must still fail closed.
+            proxies = getproxies_environment()
+            proxy = proxies.get("https")
+            if (
+                url != DEFAULT_RSS_URL
+                or not isinstance(exc.__cause__, socket.gaierror)
+                or not proxy
+                or proxy_bypass_environment(host, proxies)
+            ):
+                raise
+            async with httpx.AsyncClient(
+                proxy=proxy, timeout=client.timeout, follow_redirects=False
+            ) as proxied:
+                content, status, response_headers = await fetch_text(
+                    proxied, DEFAULT_RSS_URL, headers=headers
+                )
+        else:
+            content, status, response_headers = await fetch_text(client, url, headers=headers)
         if status == 304:
             return FetchResult([], status, response_headers, checkpoint)
         records = self.parse(content, url, max_entries)

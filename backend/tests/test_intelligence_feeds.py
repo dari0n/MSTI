@@ -328,3 +328,43 @@ async def test_live_redhat_rhsa_rss():
     assert result.status == 200
     assert 1 <= len(result.records) <= 2
     assert all(record.url for record in result.records)
+
+
+@pytest.mark.parametrize("case", ["proxy", "custom", "private", "no_proxy", "direct"])
+async def test_rss_proxy_dns_scope(monkeypatch, case):
+    import socket
+    from unittest.mock import Mock
+
+    from app.connectors import builtin
+
+    proxy = "http://proxy.invalid:8080"
+    env = {} if case == "direct" else {"https": proxy}
+    if case == "no_proxy":
+        env["no"] = "security.access.redhat.com"
+    monkeypatch.setattr(builtin, "getproxies_environment", lambda: env)
+    dns = Mock(side_effect=socket.gaierror())
+    if case == "private":
+        dns = Mock(return_value=[(2, 1, 6, "", ("127.0.0.1", 443))])
+    monkeypatch.setattr(builtin.socket, "getaddrinfo", dns)
+    config = {"feed_url": "https://security.access.redhat.com/custom"} if case == "custom" else {}
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, text=fixture_text("rss_feed.xml"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as caller:
+        factory = Mock(return_value=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+        monkeypatch.setattr(builtin.httpx, "AsyncClient", factory)
+        if case == "proxy":
+            result = await RSSAtomConnector().fetch(caller, config, {})
+            assert result.records and calls == [builtin.DEFAULT_RSS_URL]
+            factory.assert_called_once_with(
+                proxy=proxy, timeout=caller.timeout, follow_redirects=False
+            )
+        else:
+            with pytest.raises(ConnectorError):
+                await RSSAtomConnector().fetch(caller, config, {})
+            factory.assert_not_called()
+            assert not calls
+            await factory.return_value.aclose()
