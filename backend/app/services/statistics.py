@@ -208,3 +208,54 @@ async def possible_duplicates(db, ids):
         if len(bucket) < 5:
             bucket.append(key)
     return grouped
+
+
+async def availability(db, days):
+    from app.services.freshness import freshness
+
+    now = utcnow()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    dates = [(start.date() + timedelta(days=i)).isoformat() for i in range(days)]
+    h = SourceFetchHistory
+    day = (
+        cast(func.timezone("UTC", h.finished_at), Date)
+        if db.get_bind().dialect.name == "postgresql"
+        else func.date(h.finished_at)
+    )
+    rows = await db.execute(
+        select(h.source_id, day, h.status, func.count())
+        .where(h.finished_at.between(start, now), h.status.in_(["SUCCEEDED", "FAILED"]))
+        .group_by(h.source_id, day, h.status)
+    )
+    counts = {(sid, str(d), status): n for sid, d, status, n in rows}
+    sources = []
+    for src in await db.scalars(select(Source).order_by(Source.name)):
+        health = src.health
+        success = health.last_success_at if health else None
+        state = freshness(src.enabled, success, src.poll_interval_seconds, now)
+        if src.enabled and health:
+            if health.status == "ERROR":
+                state = "ERROR"
+            elif health.status == "RUNNING":
+                started = health.last_started_at
+                if started and not started.tzinfo:
+                    started = started.replace(tzinfo=UTC)
+                state = (
+                    "STALE"
+                    if started and now - started > timedelta(seconds=2 * src.poll_interval_seconds)
+                    else "RUNNING"
+                )
+        sources.append(
+            {
+                "id": str(src.id),
+                "name": src.name,
+                "state": state,
+                "last_success": success,
+                "failures": health.consecutive_failures if health else 0,
+                "next_run": health.next_run_at if health and src.enabled else None,
+                "daily": [
+                    [counts.get((src.id, d, k), 0) for k in ("SUCCEEDED", "FAILED")] for d in dates
+                ],
+            }
+        )
+    return {"days": dates, "as_of": now, "sources": sources}

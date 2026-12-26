@@ -633,6 +633,8 @@ async def list_vulnerabilities(
     anchor: UUID | None = None,
     seek: bool = False,
     since=None,
+    count_only=False,
+    snapshot=None,
 ):
     seen = (
         select(Favorite.seen_version)
@@ -667,6 +669,11 @@ async def list_vulnerabilities(
         select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
     )
     first = Vulnerability.first_seen_at
+    if count_only:
+        return {"count": await db.scalar(count.where(first > since, first <= now))}
+    cutoff = min(now, snapshot) if snapshot else now
+    filters.append(first <= cutoff)
+    count = count.where(first <= cutoff)
     position = None
     if anchor:
         point = await db.scalar(
@@ -711,7 +718,7 @@ async def list_vulnerabilities(
         "limit": limit,
         "offset": offset,
         "position": position,
-        "as_of": now,
+        "as_of": cutoff,
         "new_count": new_count,
     }
 

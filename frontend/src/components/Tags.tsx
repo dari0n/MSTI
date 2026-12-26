@@ -1,5 +1,7 @@
 'use client'
 
+import { useWorkspace } from '@/components/Workspace'
+import { tagStyle } from '@/lib/workspace'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { Tags } from 'lucide-react'
@@ -16,13 +18,14 @@ const chip = 'inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 
 
 function TagLink({ filter, label, count }: { filter: Filter; label: string; count?: number }) {
   const { view, search, tags } = filter
+  const style=tagStyle(useWorkspace().prefs.colors,label)
   const rest = tags.filter(t => t.toLowerCase() !== label.toLowerCase())
   const active = rest.length < tags.length
   const name = <span className="break-all">#{label}</span>
-  if (!active && tags.length >= 8) return <span className={chip} title="Сначала снимите один тег">{name}</span>
-  return <Link prefetch={false} className={chip} aria-label={(active ? 'Снять фильтр ' : 'Выбрать тег ') + label}
+  if (!active && tags.length >= 8) return <span style={style} className={chip} title="Сначала снимите один тег">{name}</span>
+  return <Link style={style} prefetch={false} className={chip} aria-label={(active ? 'Снять фильтр ' : 'Выбрать тег ') + label}
     href={feedUrl(view, search, active ? rest : [...tags, label])}>
-    {name}{count !== undefined && <span className="tabular-nums text-muted-foreground">{count}</span>}
+    {name}{count !== undefined && <span className="tabular-nums opacity-80">{count}</span>}
     {active && ' ×'}
   </Link>
 }
@@ -48,7 +51,7 @@ export function TagFilter(filter: Filter) {
   }, [open, query])
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" aria-expanded={open} onClick={() => { setStatus('Загрузка…'); setOpen(!open) }}>
+      <Button data-tour="tags" size="sm" variant="outline" aria-expanded={open} onClick={() => { setStatus('Загрузка…'); setOpen(!open) }}>
         <Tags size={15} className="mr-2" />Теги
       </Button>
       {filter.tags.map(label => <TagLink key={label} filter={filter} label={label} />)}

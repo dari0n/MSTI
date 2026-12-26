@@ -126,3 +126,10 @@
 @media(max-width: 600px) {
   .feed-panel [role="tab"] {font-size:.7rem; padding-inline:.35rem}
 }
+
+.msti-tour {position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:transparent;margin:0;padding:0;border:0;overflow:hidden}
+.msti-tour::backdrop {background:transparent}
+.tour-card {position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(376px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
+.tour-ring {position:fixed;border-radius:12px;border:2px solid #78edba;box-shadow:0 0 0 4px #78edba33,0 0 0 200vmax rgb(4 10 18 / .77);pointer-events:none}
+.tour-ring[hidden]+.tour-card {box-shadow:0 0 0 200vmax rgb(4 10 18 / .77)}
+[data-tour] {scroll-margin-top:16px}

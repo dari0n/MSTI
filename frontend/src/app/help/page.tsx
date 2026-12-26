@@ -23,6 +23,7 @@ function Guide() {
   const chapters = guide.filter(c => [c.title, ...c.steps, c.note].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
   return <div className="grid items-start gap-6 xl:grid-cols-[235px_1fr]">
     <div className="space-y-3 print:hidden xl:sticky xl:top-6 xl:max-h-[calc(100dvh-3rem)] xl:overflow-auto">
+      <button className="w-full rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" onClick={()=>window.dispatchEvent(new Event('msti:tour'))}>Повторить экскурсию</button>
       <input type="search" placeholder="Поиск по инструкции" aria-label="Поиск по инструкции"
         className="w-full rounded-lg border bg-card p-3 text-sm" value={query} onChange={e => setQuery(e.target.value)} />
       <nav aria-label="Содержание" className="flex flex-col gap-1">

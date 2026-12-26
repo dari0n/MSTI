@@ -65,3 +65,35 @@ def test_template():
     for bad in ["{title}", "{heading}\n{bogus}", "{heading}\n{heading}"]:
         with pytest.raises(ValueError):
             validate_template(bad)
+
+
+async def test_source_availability(app, client, admin_auth):
+    from app.models.intelligence import SourceHealth
+
+    async with app.state.sessionmaker() as db:
+        for i, state in enumerate(["FRESH", "DISABLED", "NO_SUCCESS", "STALE", "ERROR", "RUNNING"]):
+            s = Source(name=state, type=str(i), enabled=i != 1, base_url="https://example.org")
+            if i != 2:
+                s.health = SourceHealth(
+                    status=state if i >= 4 else "HEALTHY",
+                    last_success_at=utcnow() - timedelta(days=1 if i == 3 else 0),
+                )
+            db.add(s)
+            await db.flush()
+            if i == 4:
+                for status in ["SUCCEEDED", "FAILED", "FAILED"]:
+                    db.add(SourceFetchHistory(source_id=s.id, status=status, finished_at=utcnow()))
+        await db.commit()
+        response = (await client.get("/api/v1/analytics/availability?days=7")).json()
+        assert len(response["sources"]) == 6
+        for row in response["sources"]:
+            assert row["name"] == row["state"]
+            assert len(row["daily"]) == 7
+            assert row["daily"][-1] == ([1, 2] if row["name"] == "ERROR" else [0, 0])
+
+
+async def test_reports_require_session(client):
+    assert (await client.get("/api/v1/analytics/availability")).status_code == 401
+    assert (
+        await client.get("/api/v1/analytics/new-records", params={"since": utcnow().isoformat()})
+    ).status_code == 401

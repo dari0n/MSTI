@@ -6,6 +6,9 @@ import { toast } from 'sonner'
 import { feedUrl, views, type FeedView } from '@/lib/feed'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Bug, ExternalLink, LoaderCircle, Search, Star } from 'lucide-react'
+import { Columns } from '@/components/DisplaySettings'
+import { NewRecords } from '@/components/NewRecords'
+import { titles } from '@/lib/workspace'
 import { useWorkspace, stored } from '@/components/Workspace'
 import { BulkBar, copyIds } from '@/components/BulkBar'
 import { readFeed, type Reading } from '@/lib/feedState'
@@ -64,9 +67,12 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   const [detailLoading, setDetailLoading] = useState(false)
 
   const {prefs,storage}=useWorkspace()
-  const [previous,setPrevious]=useState<Reading>(()=>prefs.resume?readFeed(stored(storage+'feed')):{})
+  const [previous]=useState<Reading>(()=>prefs.resume?readFeed(stored(storage+'feed')):{})
   const [active,setActive]=useState(previous.id)
   const [selected,setSelected]=useState<string[]>([])
+  const layout=prefs.layout
+  const columns=layout.columns.filter(k=>!layout.off.includes(k))
+  const snapshot=useRef<string|undefined>(undefined)
   const requestId=useRef(0)
   const detailId=useRef(0)
   const searchBox=useRef<HTMLInputElement>(null)
@@ -79,13 +85,13 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     return ()=>mq.removeEventListener('change',sync)
   },[])
   const remember=useCallback((value:Reading)=>{
-    if(!prefs.resume||!storage)return
+    if(document.documentElement.dataset.touring||!prefs.resume||!storage)return
     try {
       const before=readFeed(stored(storage+'feed'))
       localStorage.setItem(storage+'feed',JSON.stringify({...before,...value}))
     } catch { /* Storage unavailable. */ }
   },[storage,prefs.resume])
-  const load = useCallback(async (offset = 0, seek=false) => {
+  const load = useCallback(async (offset = 0, seek=false, fresh=false) => {
     const seq=++requestId.current
     setLoading(true); setError('')
     try {
@@ -94,9 +100,11 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       if (search) params.set('q', search)
       if(previous.id)params.set('anchor',previous.id)
       if(previous.asOf)params.set('since',previous.asOf)
+      if(!fresh&&snapshot.current)params.set('snapshot',snapshot.current)
       if(seek)params.set('seek','true')
       const data=await api.get<Feed>(`/vulnerabilities?${params}`)
       if(seq!==requestId.current)return
+      snapshot.current=data.as_of
       setFeed(data)
       setSelected([])
       if(data.offset===0 && data.as_of && view==='all' && !search && !tags.length)remember({asOf:data.as_of})
@@ -113,24 +121,10 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     const requests=requestId, details=detailId
     return ()=>{requests.current++;details.current++}
   }, [load])
-  useEffect(()=>{
-    let hidden=0
-    function resume(){
-      if(document.hidden){hidden=Date.now();return}
-      if(!hidden||Date.now()-hidden<300000||selected.length||detail||saving||loading||detailLoading||document.querySelector('[role="dialog"]'))return
-      hidden=0
-      const last=prefs.resume?readFeed(stored(storage+'feed')):{}
-      setPrevious(last)
-      setActive(last.id)
-    }
-    document.addEventListener('visibilitychange',resume)
-    return ()=>document.removeEventListener('visibilitychange',resume)
-  },[prefs.resume,storage,selected,detail,saving,loading,detailLoading])
-
   function submit(event: FormEvent) {
     event.preventDefault()
     const value = query.trim()
-    if (value === search) { void load(0); return }
+    if (value === search) { void load(0,false,true); return }
     router.push(feedUrl(view, value, tags))
   }
 
@@ -184,7 +178,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   }
   function newest(){
     window.scrollTo(0,0)
-    void load(0)
+    void load(0,false,true)
   }
   useEffect(()=>{
     function press(event:KeyboardEvent){
@@ -200,7 +194,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       if(action==='open' && feed.items.length)void openDetail(item||feed.items[0])
       if(action==='check' && item)toggle(item.id)
       if(action==='copy' && (detail||item))void copyIds([detail||item])
-      if(action==='refresh'&&!selected.length)void load(feed.offset)
+      if(action==='refresh'&&!selected.length)void load(0,false,true)
       if(action==='top'&&!selected.length)newest()
     }
     window.addEventListener('keydown',press)
@@ -208,7 +202,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   })
 
   return <div className="space-y-5">
-    <nav aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
+    <nav data-tour="views" aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
       {(Object.keys(views) as FeedView[]).map(mode =>
         <Link key={mode} aria-current={view === mode ? 'page' : undefined}
           className="flex items-center gap-1.5 rounded-md px-3 py-2 text-xs text-muted-foreground hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary"
@@ -217,7 +211,12 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         href={feedUrl('all','',tags).replace('/vulnerabilities','/statistics')}>{tags.length?'Статистика по тегам':'Статистика'}</Link>
     </nav>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><form onSubmit={submit} className="flex flex-1 gap-2 sm:max-w-xl"><div className="relative flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input ref={searchBox} maxLength={200} aria-label="Поиск уязвимостей" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CVE ID или текст описания" className="h-10 bg-card pl-9 text-xs" /></div><Button type="submit" variant="outline">Найти</Button></form><div className="text-xs text-muted-foreground">Всего записей · <span className="mono text-foreground">{feed.total}</span></div></div>
-    <TagFilter {...filter} key={detail ? "editing" : "feed"} />
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <TagFilter {...filter} key={detail ? "editing" : "feed"} />
+      <Columns />
+    </div>
+    {prefs.notify&&feed.as_of&&<NewRecords key={feed.as_of} since={feed.as_of} view={view} query={search} tags={tags}
+      blocked={!!detail||detailLoading||!!selected.length||saving||loading} show={newest} />}
     {error && <div role="alert" className="panel border-destructive/40 p-4 text-sm text-[#f3a49e]">{error}<Button size="sm" variant="outline" className="ml-4" onClick={() => load(feed.offset)}>Повторить</Button></div>}
     <div className="flex flex-wrap items-center gap-3 text-xs">
       {!!feed.new_count&&<span className="rounded-md bg-primary/10 px-3 py-2 font-semibold text-primary">Новых с прошлого визита · {feed.new_count}</span>}
@@ -231,13 +230,11 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     </div>
     {!!selected.length&&<BulkBar key={selected.join(',')} items={feed.items.filter(i=>selected.includes(i.id))} busy={saving||loading} lock={setSaving} clear={()=>setSelected([])} reload={()=>load(feed.offset)} />}
     <section className={'panel overflow-hidden '+(prefs.compact?'feed-compact':'')}>
-      <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 text-xs text-muted-foreground">Откройте запись, чтобы увидеть версии и ссылки на источники</p></div><Bug className="h-4 w-4 text-muted-foreground" /></div>
-      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search || tags.length ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{tags.length ? 'Снимите один или несколько тегов.' : search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '', tags)) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="py-3 pl-4"><input type="checkbox" aria-label="Выбрать страницу" disabled={loading||saving}
+      <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 data-tour="feed" className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 text-xs text-muted-foreground">Откройте запись, чтобы увидеть версии и ссылки на источники</p></div><Bug className="h-4 w-4 text-muted-foreground" /></div>
+      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search || tags.length ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{tags.length ? 'Снимите один или несколько тегов.' : search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '', tags)) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="table-fixed text-left text-xs" style={{width:columns.reduce((n,k)=>n+layout.widths[k],44)}}>
+        <colgroup><col style={{width:44}}/>{columns.map(k=><col key={k} style={{width:layout.widths[k]}}/>)}</colgroup><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="py-3 pl-4"><input type="checkbox" aria-label="Выбрать страницу" disabled={loading||saving}
         checked={selected.length===feed.items.length} ref={node=>{if(node)node.indeterminate=selected.length>0&&selected.length<feed.items.length}}
-        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /></th><th className="px-5 py-3 font-medium">CVE / GHSA / описание</th><th className="px-5 py-3 font-medium">CVSS</th><th className="px-5 py-3 font-medium">Источники</th><th className="px-5 py-3 font-medium">Опубликовано</th><th className="px-5 py-3 font-medium">Обнаружено</th><th className="px-5 py-3 text-right font-medium">Карточка</th></tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const score = severity(item.cvss_score); return <tr id={'entry-'+item.id} key={item.id} aria-current={item.id===active?'true':undefined}
-        className={active===item.id?'marked-entry':selected.includes(item.id)?'bg-secondary':'hover:bg-secondary/30'}>
-        <td className="pl-4"><input type="checkbox" aria-label={'Выбрать '+(item.cve_id||item.advisory_id)}
-          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></td><td className="max-w-xl px-5 py-4"><div className="flex items-center gap-2">
+        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /></th>{columns.map(k=><th key={k} className="px-3 py-3 font-medium">{titles[k]}</th>)}</tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const score = severity(item.cvss_score); const cells={entry:<><div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-pressed={item.favorite} disabled={saving || loading || !!selected.length}
           aria-label={`${item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'} ${item.cve_id || item.advisory_id}`}
           title={item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'}
@@ -253,7 +250,15 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
           <div className="mt-2 flex flex-wrap gap-2">{item.possible_duplicates.map(id=><Link key={id} href={feedUrl('all',id)} className="text-primary hover:underline">{id}</Link>)}</div>
         </details>}
         <TagList {...filter} items={item.tags ?? []} more={() => openDetail(item)} />
-        </td><td className="px-5 py-4"><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.published_at)}</td><td className="whitespace-nowrap px-5 py-4 text-muted-foreground">{formatDate(item.first_seen_at)}</td><td className="px-5 py-4 text-right"><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></td></tr>})}</tbody></table></div>}
+        </>,
+cvss:<><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</>,
+sources:<><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></>,
+published:<>{formatDate(item.published_at)}</>,
+seen:<>{formatDate(item.first_seen_at)}</>,
+open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></>}; return <tr id={'entry-'+item.id} key={item.id} aria-current={item.id===active?'true':undefined}
+        className={active===item.id?'marked-entry':selected.includes(item.id)?'bg-secondary':'hover:bg-secondary/30'}>
+        <td className="pl-4"><input type="checkbox" aria-label={'Выбрать '+(item.cve_id||item.advisory_id)}
+          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></td>{columns.map(k=><td key={k} className="px-3 py-4 [overflow-wrap:anywhere]">{cells[k]}</td>)}</tr>})}</tbody></table></div>}
       {feed.total > feed.limit && <div className="flex items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading || saving || !!selected.length} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading || saving || !!selected.length} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
     </section>
     {detailLoading && <div className="fixed bottom-5 right-5 rounded-md border border-border bg-card p-3 shadow-lg"><LoaderCircle className="h-5 w-5 animate-spin text-primary" /></div>}

@@ -19,7 +19,7 @@ export function HomeLayout({blocks}:{blocks:Record<Widget,ReactNode>}) {
   }
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <Button size="sm" variant="outline" aria-expanded={editing} onClick={()=>setEditing(!editing)}>
+      <Button data-tour="home" size="sm" variant="outline" aria-expanded={editing} onClick={()=>setEditing(!editing)}>
         <SlidersHorizontal size={15} className="mr-2" />{editing?'Готово':'Настроить главную'}
       </Button>
       {editing&&<button className="text-xs text-primary" onClick={()=>change({order:defaults.order,hidden:defaults.hidden})}>Вернуть исходный вид</button>}

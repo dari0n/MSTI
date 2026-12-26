@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useWorkspace } from '@/components/Workspace'
+import { tagStyle } from '@/lib/workspace'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { feedUrl, parseTags } from '@/lib/feed'
@@ -12,6 +14,7 @@ const input = 'rounded-lg border bg-card p-2'
 
 export default function Heatmap({days,revision}:{days:number;revision:number}) {
   const [query, setQuery] = useState('')
+  const {prefs}=useWorkspace()
   const url=useSearchParams()
   const tags=parseTags(url.getAll('tag'))
   const range=['0','4','7','9'].find(n=>n===url.get('min')) ?? 'all'
@@ -44,10 +47,10 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <input className={input} aria-label="Найти тег" placeholder="Тег или компонент" value={query} onChange={e=>setQuery(e.target.value)} />
-      {tags.map(tag=><button key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change(tags.filter(t=>t!==tag),range)}}>#{tag} ×</button>)}
+      {tags.map(tag=><button style={tagStyle(prefs.colors,tag)} key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change(tags.filter(t=>t!==tag),range)}}>#{tag} ×</button>)}
       {options?.error && <span role="alert">{options.error}</span>}
       {query && options?.data?.length===0 && <span>Тег не найден</span>}
-      {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button key={t.label}
+      {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={tagStyle(prefs.colors,t.label)} key={t.label}
         className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change([...tags,t.label],range);setQuery('')}}>+ {t.label}</button>)}
     </div>
     <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>

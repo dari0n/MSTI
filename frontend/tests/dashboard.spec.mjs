@@ -3,6 +3,13 @@ import { test, expect } from '@playwright/test'
 const base = process.env.TEST_WEB_URL || 'http://127.0.0.1:3100'
 if (process.env.TEST_CHROME) test.use({ launchOptions: { executablePath: process.env.TEST_CHROME } })
 
+test.beforeEach(async({page})=>{
+  await page.addInitScript(()=>{
+    for(const id of ['test@example.org','read@example.org','reader@example.org','reader'])
+      localStorage.setItem('msti.9.'+encodeURIComponent(id)+'.welcome','done')
+  })
+})
+
 test('expired session redirects to login', async ({ page }) => {
   await page.route('**/api/v1/**', route => route.fulfill({status: 401, json: {}}))
   await page.goto(base)
@@ -160,4 +167,22 @@ test('fresh records precede saved row and resume can be switched off',async ({pa
   await expect(page.locator('html')).toHaveAttribute('data-theme','light')
   await expect(page.locator('tbody tr').first()).toContainText(old.cve_id)
   await expect(page.locator('tr[aria-current=true]')).toHaveCount(0)
+})
+
+test('first visit highlights controls, remembers dismissal and allows replay',async({page})=>{
+  await page.route('**/api/v1/**',route=>route.fulfill({json:{
+    user:{id:'tour-person',email:'tour@example.org',roles:['READ_ONLY'],permissions:['vulnerability:read']},csrf_token:'test',
+  }}))
+  await page.goto(base+'/help')
+  const welcome=page.getByRole('dialog',{name:'Давайте знакомиться!'})
+  await expect(welcome).toBeVisible()
+  await welcome.getByText('Начать экскурсию').click()
+  await expect(page.locator('.tour-ring')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.msti-tour')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Повторить экскурсию')).toBeVisible()
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('msti.9.tour-person.welcome'))).toBe('done')
+  await page.getByText('Повторить экскурсию').click()
+  await expect(welcome).toBeVisible()
 })

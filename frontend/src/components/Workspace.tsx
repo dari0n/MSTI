@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
+import { Tour } from '@/components/Tour'
 import { Toaster, toast } from 'sonner'
 import { useAuth } from '@/hooks/useAuth'
 import { availableSections } from '@/lib/sections'
@@ -60,7 +61,7 @@ function Session({children,storage}:{children:ReactNode;storage:string}) {
     }
     first.current=false
     function remember() {
-      if(location.pathname!==path||!routes.includes(path)) return
+      if(document.documentElement.dataset.touring||location.pathname!==path||!routes.includes(path)) return
       try { localStorage.setItem(storage+'route',restoreUrl(location.pathname+location.search,routes)) } catch { /* Storage unavailable. */ }
     }
     remember()
@@ -72,6 +73,7 @@ function Session({children,storage}:{children:ReactNode;storage:string}) {
     }
   },[user,storage,path,prefs.resume,router])
   return <WorkspaceContext.Provider value={{prefs,change,storage}}>{children}
+    {user&&path!=="/login"&&<Tour permissions={user.permissions} storage={storage}/>}
     <Toaster theme={prefs.theme} position="bottom-right" closeButton />
   </WorkspaceContext.Provider>
 }

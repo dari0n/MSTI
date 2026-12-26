@@ -173,10 +173,11 @@ async def vulnerabilities_list(
     q: str | None = Query(default=None, max_length=200),
     anchor: UUID | None = None,
     since: AwareDatetime | None = None,
+    snapshot: AwareDatetime | None = None,
     seek: bool = False,
 ):
     return await list_vulnerabilities(
-        db, limit, offset, q, context.user.id, view, tag, anchor, seek, since
+        db, limit, offset, q, context.user.id, view, tag, anchor, seek, since, snapshot=snapshot
     )
 
 
@@ -285,3 +286,22 @@ async def quality_route(
 @router.get("/vulnerabilities/{vulnerability_id}/lifecycle")
 async def lifecycle_route(vulnerability_id: UUID, db: DB, _: VulnerabilityRead):
     return await statistics.lifecycle(db, vulnerability_id)
+
+
+@router.get("/analytics/new-records")
+async def new_records(
+    db: DB,
+    context: VulnerabilityRead,
+    since: AwareDatetime,
+    tag: Annotated[list[str] | None, Query(max_length=8)] = None,
+    view: Literal["all", "favorites", "changed"] = "all",
+    q: str | None = Query(default=None, max_length=200),
+):
+    return await list_vulnerabilities(
+        db, 1, 0, q, context.user.id, view, tag, since=since, count_only=True
+    )
+
+
+@router.get("/analytics/availability")
+async def availability_report(db: DB, _: SourceRead, days: int = Query(14, ge=1, le=30)):
+    return await statistics.availability(db, days)

@@ -46,7 +46,7 @@ function Finder({ permissions }: { permissions: string[] }) {
     ? '/vulnerabilities?q=' + encodeURIComponent(query) : ''
   const target = hits[0]?.to || searchUrl
   return <>
-    <button aria-label="Быстрый поиск" onClick={() => { setTerm(''); setOpen(true) }}
+    <button data-tour="finder" aria-label="Быстрый поиск" onClick={() => { setTerm(''); setOpen(true) }}
       className="flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-xs text-muted-foreground hover:border-primary">
       <Search size={16} /><span className="hidden lg:inline">Раздел или CVE</span>
       <kbd className="ml-3 hidden text-[11px] lg:inline">⌘K / Ctrl K</kbd>

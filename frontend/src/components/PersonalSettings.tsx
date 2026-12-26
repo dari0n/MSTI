@@ -1,11 +1,13 @@
 'use client'
 
+import { TagColors } from '@/components/DisplaySettings'
 import { useWorkspace } from '@/components/Workspace'
 import { defaults, shortcuts, type Shortcut } from '@/lib/workspace'
 import SettingsPage from '@/views/SettingsPage'
 import { useAuth } from '@/hooks/useAuth'
 
 const toggles = {
+  notify:'Уведомлять о новых записях каждую минуту',
   resume:'Запоминать раздел, фильтры и последнюю карточку',
   panel:'Открывать карточку справа', compact:'Компактные строки ленты',
   summaries:'Показывать описание под номером CVE',wide:'Использовать всю ширину экрана',
@@ -17,7 +19,7 @@ export default function PersonalSettings(){
   const {user}=useAuth()
   return <div className="max-w-4xl space-y-5">
     <section className="panel space-y-5 p-5 text-sm">
-      <div><h2 className="font-semibold">Рабочее пространство</h2>
+      <div data-tour="preferences"><h2 className="font-semibold">Рабочее пространство</h2>
         <p className="mt-1 text-xs text-muted-foreground">Настройки сохраняются для вашей учётной записи в этом браузере.</p>
       </div>
       <div className="flex flex-wrap gap-5">
@@ -46,6 +48,7 @@ export default function PersonalSettings(){
         </label>)}</div>
       <button className="text-primary" onClick={()=>change({bindings:defaults.bindings})}>Вернуть стандартные клавиши</button>
     </section>
+    <TagColors />
     {user?.permissions.includes('settings:read') && <SettingsPage />}
   </div>
 }

@@ -88,3 +88,26 @@ async def test_bulk_changes_are_atomic_and_preserve_unread(app, client, admin_au
         assert (await bulk()).json() == {"changed": 2}
         payload.update(items=items * 2)
         assert (await bulk()).status_code == 422
+
+
+async def test_poll_and_page_snapshot(app, client, admin_auth):
+    async with app.state.sessionmaker() as db:
+        db.add(make_record(1, utcnow() - timedelta(hours=1)))
+        await db.commit()
+        stamp = (await client.get(URL)).json()["as_of"]
+        db.add(make_record(2, utcnow()))
+        await db.commit()
+        path = "/api/v1/analytics/new-records"
+        for filters, n in [
+            ({}, 1),
+            ({"tag": "missing"}, 0),
+            ({"view": "favorites"}, 0),
+            ({"q": "entry 1"}, 0),
+        ]:
+            assert (await client.get(path, params={"since": stamp, **filters})).json() == {
+                "count": n
+            }
+        page = (await client.get(URL, params={"snapshot": stamp})).json()
+        assert page["total"] == 1 and page["items"][0]["title"] == "entry 1"
+        assert (await client.get(URL)).json()["total"] == 2
+        assert (await client.get(path)).status_code == 422
