@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -262,8 +263,10 @@ async def publish_post(
 
 @router.get("/analytics/heatmap")
 async def heatmap_route(
+    request: Request,
     db: DB,
     _: VulnerabilityRead,
+    refresh: bool = False,
     days: int = Query(14, ge=1, le=30),
     tag: Annotated[list[str] | None, Query(max_length=8)] = None,
     minimum: float = Query(0, ge=0, le=10),
@@ -275,7 +278,11 @@ async def heatmap_route(
 ):
     if minimum > maximum:
         raise AppError(422, "CVSS_RANGE", "Нижняя граница CVSS превышает верхнюю")
-    return await statistics.heatmap(db, days, tag, minimum, maximum, unknown, cell)
+    keys = tuple(sorted({tag_service.normalize(t).casefold() for t in tag or []}))
+    key = ("heatmap", datetime.now(UTC).date(), days, keys, minimum, maximum, unknown, cell)
+    return await request.app.state.reports.get(
+        key, lambda: statistics.heatmap(db, days, tag, minimum, maximum, unknown, cell), refresh
+    )
 
 
 @router.get("/analytics/quality")

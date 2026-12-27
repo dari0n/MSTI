@@ -99,3 +99,53 @@ async def test_reports_require_session(client):
     assert (
         await client.get("/api/v1/analytics/new-records", params={"since": utcnow().isoformat()})
     ).status_code == 401
+
+
+async def test_report_cache():
+    import asyncio
+
+    from app.services.report_cache import ReportCache
+
+    now = [0]
+    cache = ReportCache(capacity=2, clock=lambda: now[0])
+    calls = []
+
+    async def load():
+        calls.append(True)
+        await asyncio.sleep(0)
+        return len(calls)
+
+    assert await asyncio.gather(*(cache.get("a", load) for _ in range(10))) == [1] * 10
+    now[0] = 30
+    assert await cache.get("a", load) == 2
+    assert await cache.get("b", load) == 3
+    assert await cache.get("a", load, refresh=True) == 4
+    assert await cache.get("c", load) == 5
+    assert await cache.get("b", load) == 6
+
+
+async def test_manual_refresh_and_feed_modes(app, client, admin_auth):
+    path = "/api/v1/analytics/heatmap"
+    assert (await client.get(path)).json()["cells"] == []
+    async with app.state.sessionmaker() as db:
+        db.add(
+            Vulnerability(
+                title="Mail gateway =test",
+                canonical_summary="service patch",
+                normalization_key="CVE-2099-1111",
+            )
+        )
+        await db.commit()
+    assert (await client.get(path)).json()["cells"] == []
+    assert (await client.get(path + "?refresh=true")).json()["cells"][0]["count"] == 1
+    assert (await client.get(path)).json()["cells"][0]["count"] == 1
+    for term, total in [
+        ("words:patch mail", 1),
+        ("words:mail absent", 0),
+        ("=cve-2099-1111", 1),
+        ("=CVE-2099-11", 0),
+        ("literal:=test", 1),
+        ("words:%", 0),
+    ]:
+        response = await client.get("/api/v1/vulnerabilities", params={"q": term})
+        assert response.json()["total"] == total

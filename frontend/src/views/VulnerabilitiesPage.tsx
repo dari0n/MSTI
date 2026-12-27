@@ -5,7 +5,7 @@ import { SourceLinks } from '@/components/SourceLinks'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { feedUrl, views, type FeedView } from '@/lib/feed'
+import { parseSearch, searchTerm, feedUrl, views, type FeedView } from '@/lib/feed'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Bug, ExternalLink, LoaderCircle, Search, Star } from 'lucide-react'
 import { Columns } from '@/components/DisplaySettings'
@@ -50,7 +50,9 @@ const noTags: string[] = []
 
 export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', tags = noTags }: { initialQuery?: string; view?: FeedView; tags?: string[] }) {
   const [feed, setFeed] = useState<Feed>({ items: [], total: 0, limit: 50, offset: 0 })
-  const [query, setQuery] = useState(initialQuery)
+  const [searchMode, setSearchMode] = useState(parseSearch(initialQuery).mode)
+  const [query, setQuery] = useState(parseSearch(initialQuery).value)
+  const term = searchTerm(searchMode, query)
   const search = initialQuery
   const filter = { view, search, tags }
   const router = useRouter()
@@ -118,7 +120,8 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   }, [load])
   function submit(event: FormEvent) {
     event.preventDefault()
-    const value = query.trim()
+    const value = term
+    if (term.length > 200) return
     if (value === search) { void load(0,false,true); return }
     router.push(feedUrl(view, value, tags))
   }
@@ -205,7 +208,12 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       <Link className="rounded-md px-3 py-2 text-xs text-primary hover:bg-accent"
         href={feedUrl('all','',tags).replace('/vulnerabilities','/statistics')}>{tags.length?'Статистика по тегам':'Статистика'}</Link>
     </nav>
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><form onSubmit={submit} className="flex flex-1 gap-2 sm:max-w-xl"><div className="relative flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input ref={searchBox} maxLength={200} aria-label="Поиск уязвимостей" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CVE ID или текст описания" className="h-10 bg-card pl-9 text-xs" /></div><Button type="submit" variant="outline">Найти</Button></form><div className="text-xs text-muted-foreground">Всего записей · <span className="mono text-foreground">{feed.total}</span></div></div>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><form onSubmit={submit} className="flex flex-1 flex-wrap gap-2 sm:max-w-xl">
+      <select aria-label="Режим поиска" value={searchMode} onChange={e => setSearchMode(e.target.value)} className="h-10 rounded-md border bg-card px-2 text-xs">
+        <option value="">Фрагмент</option><option value="words:">Все слова</option><option value="=">Точный ID</option>
+      </select>
+      <div className="relative min-w-40 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input ref={searchBox} maxLength={200} aria-label="Поиск уязвимостей" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchMode === '=' ? 'CVE-2024-3094' : searchMode ? 'Слова в любом порядке' : 'CVE ID или текст описания'} className="h-10 bg-card pl-9 text-xs" /></div><Button type="submit" variant="outline" disabled={term.length > 200}>Найти</Button>
+      {term.length > 200 && <small role="alert" className="basis-full">Сократите запрос на {term.length - 200} симв.</small>}</form><div className="text-xs text-muted-foreground">Всего записей · <span className="mono text-foreground">{feed.total}</span></div></div>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <TagFilter {...filter} key={detail ? "editing" : "feed"} />
       <Columns />

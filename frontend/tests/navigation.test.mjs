@@ -44,3 +44,12 @@ test('product and component filters round trip alongside search and favorites', 
   assert.equal(url.searchParams.get('q'), 'CVE')
   assert.equal(url.searchParams.get('view'), 'favorites')
 })
+
+test('search mode survives navigation and literal prefixes round-trip', async () => {
+  const { feedUrl, parseSearch, searchTerm } = await import('../src/lib/feed.ts')
+  for (const [mode, value] of [['=', 'CVE-2099-0001'], ['words:', 'mail patch'], ['', '=test'], ['', 'words:test'], ['', 'literal:test']]) {
+    const url = new URL(feedUrl('all', searchTerm(mode, value)), 'https://example.org')
+    assert.deepEqual(parseSearch(url.searchParams.get('q')), { mode, value })
+    assert.equal(searchTerm(mode, ' '), '')
+  }
+})

@@ -13,6 +13,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    literal_column,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -106,6 +108,22 @@ class Vulnerability(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 Index("ix_vulnerabilities_feed", Vulnerability.first_seen_at.desc(), Vulnerability.id)
+
+
+SIMPLE_CONFIG = literal_column("'simple'::regconfig")
+SEARCH_VECTOR = func.to_tsvector(
+    SIMPLE_CONFIG, Vulnerability.title + literal_column("' '") + Vulnerability.canonical_summary
+)
+# Match PostgreSQL's reflected casts and grouping for Alembic comparisons.
+Vulnerability.__table__.append_constraint(
+    Index(
+        "ix_vulnerabilities_words",
+        literal_column(
+            "to_tsvector('simple'::regconfig, (title::text || ' '::text) || canonical_summary)"
+        ),
+        postgresql_using="gin",
+    ).ddl_if(dialect="postgresql")
+)
 
 
 class CVERecord(Base, UUIDPrimaryKeyMixin, TimestampMixin):

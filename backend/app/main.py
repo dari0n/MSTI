@@ -14,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import build_engine, build_sessionmaker
 from app.core.errors import AppError
 from app.core.logging import configure_logging, get_logger, request_id_var
+from app.services.report_cache import ReportCache
 
 REQUEST_COUNT = Counter("mailsec_http_requests_total", "HTTP requests", ["method", "status"])
 REQUEST_DURATION = Histogram(
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.environment != "production" else None,
         lifespan=lifespan,
     )
+    app.state.reports = ReportCache()
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker

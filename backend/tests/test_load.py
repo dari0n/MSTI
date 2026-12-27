@@ -16,7 +16,7 @@ from app.models.intelligence import Source
 pytestmark = pytest.mark.skipif(os.getenv("MSTI_LOAD") != "1", reason="local load test")
 
 
-async def seed(app):
+async def seed(app, size):
     async with app.state.sessionmaker() as db:
         source = Source(id=uuid4(), type="NVD_CVE", name="Fixture", base_url="https://example.org")
         db.add(source)
@@ -25,10 +25,13 @@ async def seed(app):
     async with app.state.engine.begin() as conn:
         assert conn.dialect.name == "sqlite"
         run = conn.exec_driver_sql
-        await run("""CREATE TEMP TABLE fixture AS
-        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<100000)
+        await run(
+            """CREATE TEMP TABLE fixture AS
+        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
         SELECT n, printf('%032x',n) id, printf('CVE-2099-%06d',n) code,
-        datetime('now','-'||n||' minutes') stamp FROM seq""")
+        datetime('now','-'||n||' minutes') stamp FROM seq""",
+            (size,),
+        )
         await run("""INSERT INTO vulnerabilities
         (id,normalization_key,record_type,title,canonical_summary,categories,version,created_at,updated_at,
         first_seen_at,last_seen_at)
@@ -66,7 +69,9 @@ async def seed(app):
 async def test_feed_load(app, client, admin_auth):
     import resource
 
-    await seed(app)
+    size = int(os.getenv("MSTI_ROWS", "100000"))
+    assert size in (100000, 1000000)
+    await seed(app, size)
     rounds = int(os.getenv("MSTI_ROUNDS", "10"))
     statements = 0
 
@@ -87,12 +92,14 @@ async def test_feed_load(app, client, admin_auth):
         return elapsed
 
     cases = [
-        ("first", {}, 100000),
-        ("deep", {"offset": 99950}, 100000),
-        ("tag", {"tag": "Exchange"}, 20000),
+        ("first", {}, size),
+        ("deep", {"offset": size - 50}, size),
+        ("tag", {"tag": "Exchange"}, size // 5),
         ("search", {"q": "2099-099999"}, 1),
-        ("favorites", {"view": "favorites"}, 1000),
-        ("large", {"limit": 200}, 100000),
+        ("favorites", {"view": "favorites"}, size // 100),
+        ("large", {"limit": 200}, size),
+        ("exact", {"q": "=CVE-2099-099999"}, 1),
+        ("words", {"q": "words:report 099999"}, 1),
     ]
     for name, params, total in cases:
         await request(params, total)
@@ -139,7 +146,12 @@ async def test_feed_load(app, client, admin_auth):
         timings.append((time.perf_counter() - start) * 1000)
         assert response.status_code == 200
         assert sum(c["count"] for c in response.json()["cells"]) > 40000
-    print("heatmap median_ms", round(statistics.median(timings), 1))
+    print(
+        "heatmap cold_ms",
+        round(timings[0], 1),
+        "median_ms",
+        round(statistics.median(timings[1:] or timings), 1),
+    )
     print(
         "peak_MiB",
         round(

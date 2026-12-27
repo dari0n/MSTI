@@ -53,7 +53,7 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
       {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={chipStyle(prefs,t.label)} key={t.label}
         className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change([...tags,t.label],range);setQuery('')}}>+ {t.label}</button>)}
     </div>
-    <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Цвет показывает уровень CVSS, насыщенность — число записей. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>
+    <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Данные хранятся в кеше до 30 секунд. «Обновить» запрашивает свежие данные. Цвет показывает уровень CVSS, насыщенность — число записей. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>
     {!data ? <p role="status">{result?.error || 'Обновление…'}</p> : <>
       <div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{total}</strong> за период
         <span className="ml-auto text-xs text-muted-foreground">0</span>

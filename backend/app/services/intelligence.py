@@ -7,7 +7,7 @@ from time import monotonic
 from uuid import UUID
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.builtin import CONNECTORS, ConnectorError
@@ -16,6 +16,8 @@ from app.core.errors import AppError, not_found
 from app.core.security import SecretBox
 from app.models.base import utcnow
 from app.models.intelligence import (
+    SEARCH_VECTOR,
+    SIMPLE_CONFIG,
     AffectedProduct,
     AffectedVersionRange,
     CVERecord,
@@ -683,6 +685,42 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
     return len(due)
 
 
+def feed_search(term: str, dialect: str):
+    if term.startswith("=") and term[1:].strip():
+        identifier = term[1:].strip()
+        aliases = {identifier, identifier.upper()}
+        return or_(
+            Vulnerability.normalization_key.in_(aliases),
+            Vulnerability.id.in_(
+                select(CVERecord.vulnerability_id).where(CVERecord.cve_id.in_(aliases))
+            ),
+        )
+    if term.startswith("words:") and term[6:].strip():
+        phrase = term[6:].strip()
+        if dialect == "postgresql":
+            return SEARCH_VECTOR.bool_op("@@")(func.plainto_tsquery(SIMPLE_CONFIG, phrase))
+        return and_(
+            *(
+                or_(
+                    Vulnerability.title.icontains(word, autoescape=True),
+                    Vulnerability.canonical_summary.icontains(word, autoescape=True),
+                )
+                for word in phrase.split()
+            )
+        )
+    term = term.removeprefix("literal:") if term != "literal:" else term
+    return or_(
+        Vulnerability.title.icontains(term, autoescape=True),
+        Vulnerability.normalization_key.icontains(term, autoescape=True),
+        Vulnerability.canonical_summary.icontains(term, autoescape=True),
+        Vulnerability.id.in_(
+            select(CVERecord.vulnerability_id).where(
+                CVERecord.cve_id.icontains(term, autoescape=True)
+            )
+        ),
+    )
+
+
 async def list_vulnerabilities(
     db: AsyncSession,
     limit: int,
@@ -715,19 +753,7 @@ async def list_vulnerabilities(
         if view == "changed":
             filters.append(seen < Vulnerability.version)
     if query:
-        term = query.strip()
-        filters.append(
-            or_(
-                Vulnerability.title.icontains(term, autoescape=True),
-                Vulnerability.normalization_key.icontains(term, autoescape=True),
-                Vulnerability.canonical_summary.icontains(term, autoescape=True),
-                Vulnerability.id.in_(
-                    select(CVERecord.vulnerability_id).where(
-                        CVERecord.cve_id.icontains(term, autoescape=True)
-                    )
-                ),
-            )
-        )
+        filters.append(feed_search(query.strip(), db.get_bind().dialect.name))
     now = utcnow()
     count = select(func.count()).select_from(Vulnerability).where(*filters)
     first = Vulnerability.first_seen_at

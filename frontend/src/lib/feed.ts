@@ -28,3 +28,18 @@ export function feedUrl(view: FeedView, text: string, tags: string[] = []) {
   for (const tag of parseTags(tags)) params.append('tag', tag)
   return '/vulnerabilities' + (params.size ? '?' + params : '')
 }
+
+export function parseSearch(raw: string) {
+  for (const prefix of ['words:', '=', 'literal:']) {
+    if (raw.startsWith(prefix) && raw.slice(prefix.length).trim()) {
+      return { mode: prefix === 'literal:' ? '' : prefix, value: raw.slice(prefix.length) }
+    }
+  }
+  return { mode: '', value: raw }
+}
+
+export function searchTerm(mode: string, value: string) {
+  const clean = value.trim()
+  const prefix = mode || (/^(words:|=|literal:)/.test(clean) ? 'literal:' : '')
+  return clean ? prefix + clean : ''
+}
