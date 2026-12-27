@@ -76,4 +76,5 @@ jobs:
       - run: |
           cp .env.example .env
           docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.tor.yml config --quiet
           for script in scripts/*.sh; do bash -n "$script"; done

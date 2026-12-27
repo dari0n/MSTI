@@ -186,3 +186,26 @@ test('first visit highlights controls, remembers dismissal and allows replay',as
   await page.getByText('Повторить экскурсию').click()
   await expect(welcome).toBeVisible()
 })
+
+test('official source can opt into Tor without submitting an API key',async({page})=>{
+  await page.route('**/api/v1/**',route=>{
+    if(route.request().url().endsWith('/auth/me'))return route.fulfill({json:{
+      user:{email:'test@example.org',roles:['ADMIN'],permissions:['source:read','source:write']},
+      csrf_token:'fixture',
+    }})
+    return route.fulfill({json:[]})
+  })
+  await page.goto(base+'/sources')
+  await page.getByRole('button',{name:'Добавить источник'}).first().click()
+  const form=page.getByRole('dialog')
+  await form.locator('#source-type').selectOption('NVD_CVE')
+  await form.locator('#source-api-key').fill('fake-key')
+  const toggle=form.getByRole('switch',{name:'Получать через Tor'})
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await expect(form.locator('#source-api-key')).toHaveCount(0)
+  const saved=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/sources'))
+  await form.getByRole('button',{name:'Сохранить'}).click()
+  const request=await saved
+  expect(request.postDataJSON().config).toEqual({results_per_page:20,use_tor:true})
+})

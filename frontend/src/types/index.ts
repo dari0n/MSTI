@@ -199,6 +199,7 @@ export interface SourceHealth {
 }
 
 export interface IntelligenceSource {
+  tor_configured: boolean
   id: string
   name: string
   type: 'CISA_KEV' | 'NVD_CVE' | 'OSV' | 'CVE_ORG' | 'GITHUB_ADVISORIES' | 'RSS_ATOM' | 'RED_HAT_CVE'
@@ -206,6 +207,7 @@ export interface IntelligenceSource {
   enabled: boolean
   poll_interval_seconds: number
   config: {
+    use_tor?: boolean
     results_per_page?: number
     cve_ids?: string[]
     max_pages?: number

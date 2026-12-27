@@ -913,6 +913,27 @@ class RSSAtomConnector:
             headers["If-None-Match"] = checkpoint["etag"]
         if checkpoint.get("last_modified"):
             headers["If-Modified-Since"] = checkpoint["last_modified"]
+        content, status, response_headers = await self._download(
+            client, url, host, headers, config.get("use_tor", False)
+        )
+        if status == 304:
+            return FetchResult([], status, response_headers, checkpoint)
+        records = self.parse(content, url, max_entries)
+        new_checkpoint = {
+            key: response_headers[key][:1000]
+            for key in ("etag", "last-modified")
+            if response_headers.get(key)
+        }
+        if "last-modified" in new_checkpoint:
+            new_checkpoint["last_modified"] = new_checkpoint.pop("last-modified")
+        return FetchResult(records, status, response_headers, new_checkpoint)
+
+    @staticmethod
+    async def _download(client, url, host, headers, tor):
+        if tor:
+            if url != DEFAULT_RSS_URL:
+                raise ConnectorError("Custom feeds cannot use Tor")
+            return await fetch_text(client, DEFAULT_RSS_URL, headers=headers)
         try:
             await ensure_public_dns(host)
         except ConnectorError as exc:
@@ -930,22 +951,8 @@ class RSSAtomConnector:
             async with httpx.AsyncClient(
                 proxy=proxy, timeout=client.timeout, follow_redirects=False
             ) as proxied:
-                content, status, response_headers = await fetch_text(
-                    proxied, DEFAULT_RSS_URL, headers=headers
-                )
-        else:
-            content, status, response_headers = await fetch_text(client, url, headers=headers)
-        if status == 304:
-            return FetchResult([], status, response_headers, checkpoint)
-        records = self.parse(content, url, max_entries)
-        new_checkpoint = {
-            key: response_headers[key][:1000]
-            for key in ("etag", "last-modified")
-            if response_headers.get(key)
-        }
-        if "last-modified" in new_checkpoint:
-            new_checkpoint["last_modified"] = new_checkpoint.pop("last-modified")
-        return FetchResult(records, status, response_headers, new_checkpoint)
+                return await fetch_text(proxied, DEFAULT_RSS_URL, headers=headers)
+        return await fetch_text(client, url, headers=headers)
 
     def parse(self, content: str, feed_url: str = DEFAULT_RSS_URL, max_entries: int = 50):
         parsed = feedparser.parse(content)

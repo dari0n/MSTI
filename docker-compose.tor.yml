@@ -1,0 +1,28 @@
+# Optional client for official HTTPS advisories. No host port is published.
+services:
+  tor:
+    build: ./infrastructure/tor
+    networks: [advisories]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - tor_state:/var/lib/tor
+  backend:
+    networks: [default, advisories]
+    environment:
+      MAILSEC_TOR_PROXY: socks5h://tor:9050
+    depends_on:
+      tor:
+        condition: service_started
+  worker:
+    networks: [default, advisories]
+    environment:
+      MAILSEC_TOR_PROXY: socks5h://tor:9050
+    depends_on:
+      tor:
+        condition: service_started
+networks:
+  advisories: {}
+volumes:
+  tor_state: {}

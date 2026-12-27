@@ -322,12 +322,30 @@ async def test_live_redhat_public_record():
 @live
 @pytest.mark.skipif(not LIVE_ENABLED, reason="Set MAILSEC_LIVE_SOURCE_TESTS=1 for live smoke tests")
 async def test_live_redhat_rhsa_rss():
+    from unittest.mock import patch
+
+    import feedparser
+
+    connector = RSSAtomConnector()
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-        result = await RSSAtomConnector().fetch(client, {"max_entries": 2}, {})
+        with patch.object(connector, "parse", wraps=connector.parse) as parse:
+            result = await connector.fetch(client, {"max_entries": 2}, {})
 
     assert result.status == 200
-    assert 1 <= len(result.records) <= 2
+    parse.assert_called_once()
+    # RHSA covers only the last three days. Check the same response, even on quiet days.
+    raw = feedparser.parse(parse.call_args.args[0])
+    assert raw.version == "rss20" and not raw.bozo
+    assert raw.feed.title == "Red Hat Security Errata"
+    assert raw.feed.get("updated") or raw.feed.get("published")
+    # A single RSS item may expand to multiple records, one per CVE.
+    expected = [entry.link.strip() for entry in raw.entries[:2]]
     assert all(record.url for record in result.records)
+    assert list(dict.fromkeys(r.url for r in result.records)) == list(dict.fromkeys(expected))
+    assert len(result.records) >= len(expected)
+    if not expected:
+        assert not result.records
+        assert "<item" not in parse.call_args.args[0]
 
 
 @pytest.mark.parametrize("case", ["proxy", "custom", "private", "no_proxy", "direct"])

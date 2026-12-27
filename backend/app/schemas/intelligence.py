@@ -52,6 +52,7 @@ class SourceHealthOut(BaseModel):
 
 
 class SourceOut(BaseModel):
+    tor_configured: bool
     id: UUID
     name: str
     type: str

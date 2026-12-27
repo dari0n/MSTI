@@ -31,6 +31,7 @@ from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, Sync
 from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
+from app.services.source_transport import source_client, validate_route
 from app.services.statistics import possible_duplicates
 from app.services.timeline import capture
 from app.services.version_ranges import normalize_range, range_identity
@@ -75,7 +76,7 @@ SECRET_CONFIG_KEYS = {"api_key", "token", "password"}
 
 
 def validate_config_keys(source_type: str, config: dict) -> None:
-    if not set(config) <= CONFIG_KEYS[source_type]:
+    if not set(config) <= CONFIG_KEYS[source_type] | {"use_tor"}:
         raise AppError(
             422, "INVALID_SOURCE_CONFIG", "Invalid configuration", "Unsupported config key"
         )
@@ -100,6 +101,7 @@ def source_to_out(settings: Settings, source: Source) -> SourceOut:
         enabled=source.enabled,
         poll_interval_seconds=source.poll_interval_seconds,
         config=source_config(settings, source),
+        tor_configured=bool(settings.tor_proxy),
         resource_version=source.version,
         health={
             "status": health.status if health else "NEVER_RUN",
@@ -239,6 +241,7 @@ async def create_source(
     validate_config_keys(payload.type, payload.config)
     config = {**DEFAULT_CONFIG[payload.type], **payload.config}
     validate_connector_config(payload.type, config)
+    validate_route(settings, payload.type, config)
     source = Source(
         name=payload.name,
         type=payload.type,
@@ -275,6 +278,7 @@ async def update_source(
         config = source_config(settings, source, include_secret=True)
         config.update(config_update)
         validate_connector_config(source.type, config)
+        validate_route(settings, source.type, config)
         source.config_ciphertext = SecretBox(settings.secret_key).encrypt(json.dumps(config))
         source.base_url = source_base_url(source.type, config)
         if source.health:
@@ -508,13 +512,12 @@ async def sync_source(
     created = updated = received = 0
     error = None
     http_status = None
+    config = {}
     try:
         config = source_config(settings, source, include_secret=True)
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(30.0),
-            follow_redirects=False,
-            headers={"User-Agent": "MailSec-Intelligence/2.0", "Accept": "application/json"},
-        ) as client:
+        async with source_client(settings, source.type, config) as client:
+            if config.get("use_tor"):
+                config = {k: v for k, v in config.items() if k not in SECRET_CONFIG_KEYS}
             fetch_result = await CONNECTORS[source.type].fetch(
                 client, config, source.health.checkpoint
             )
@@ -555,6 +558,14 @@ async def sync_source(
             if isinstance(exc, ConnectorError)
             else f"{type(exc).__name__}: {str(exc)[:700]}"
         )
+        if config.get("use_tor") and isinstance(exc, (ConnectorError, httpx.HTTPError)):
+            if not isinstance(exc.__cause__, AppError):
+                error = (
+                    "Tor · не удалось получить бюллетень. Проверьте прокси и доступность источника."
+                )
+                if getattr(exc, "status", None):
+                    http_status = exc.status
+                    error += f" HTTP {http_status}"
         source.health.status = "ERROR"
         source.health.consecutive_failures += 1
         source.health.last_error = error

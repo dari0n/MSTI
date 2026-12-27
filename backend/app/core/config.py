@@ -1,6 +1,7 @@
 from functools import lru_cache
 
-from pydantic import Field, model_validator
+import httpx
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET_KEY = "development-only-change-me-before-production"  # noqa: S105
@@ -24,6 +25,30 @@ class Settings(BaseSettings):
     publisher_batch_size: int = Field(default=50, ge=1, le=200)
     publisher_max_attempts: int = Field(default=5, ge=1, le=20)
     cors_origins: str = ""
+    tor_proxy: str = Field(default="", repr=False)
+
+    @field_validator("tor_proxy")
+    @classmethod
+    def validate_tor_proxy(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        try:
+            url = httpx.URL(value)
+        except httpx.InvalidURL as exc:
+            raise ValueError("Invalid Tor proxy URL") from exc
+        if (
+            url.scheme != "socks5h"
+            or not url.host
+            or not url.port
+            or url.port > 65535
+            or url.userinfo
+            or url.path != "/"
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("Expected socks5h://host:port without credentials")
+        return value
 
     model_config = SettingsConfigDict(
         env_prefix="MAILSEC_",
