@@ -127,6 +127,7 @@ class VulnerabilityOut(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     sources: list[str]
+    source_links: list[dict] = []
 
 
 class AffectedVersionRangeOut(BaseModel):

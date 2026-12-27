@@ -1,5 +1,6 @@
 'use client'
 
+import { SourceLinks } from '@/components/SourceLinks'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -252,7 +253,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         <TagList {...filter} items={item.tags ?? []} more={() => openDetail(item)} />
         </>,
 cvss:<><span className={`mono inline-flex min-w-12 justify-center rounded px-2 py-1 font-medium ${score.style}`} title={item.cvss_vector || undefined}>{score.label}</span>{item.cvss_version && <div className="mt-1 text-[10px] text-muted-foreground">v{item.cvss_version}</div>}</>,
-sources:<><div className="flex flex-wrap gap-1">{item.sources.map((source) => <span key={source} className="rounded bg-secondary px-1.5 py-1 text-[9px] text-muted-foreground">{source}</span>)}</div></>,
+sources:<SourceLinks compact links={item.source_links} kinds={item.sources} />,
 published:<>{formatDate(item.published_at)}</>,
 seen:<>{formatDate(item.first_seen_at)}</>,
 open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></>}; return <tr id={'entry-'+item.id} key={item.id} aria-current={item.id===active?'true':undefined}
@@ -279,7 +280,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           <TabsTrigger value="life">События</TabsTrigger>
           <TabsTrigger value="history">История · {detail.snapshots_count}</TabsTrigger>
         </TabsList>
-        <TabsContent value="life"><Lifecycle id={detail.id} /></TabsContent>
+        <TabsContent value="life"><SourceLinks links={detail.source_links} kinds={detail.sources} /><Lifecycle id={detail.id} /></TabsContent>
         <TabsContent value="history"><Timeline id={detail.id} /></TabsContent>
         <TabsContent value="card"><div className="space-y-5">
           <TagEditor {...filter} id={detail.id} items={detail.tags ?? []} update={next => {
@@ -289,6 +290,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{detail.canonical_summary || 'Описание не предоставлено источником.'}</p>
           {detail.canonical_summary && /[A-Za-z]{3,}/.test(detail.canonical_summary) && <Translation text={detail.canonical_summary} />}
           {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['CVSS', detail.cvss_score?.toFixed(1) || '—'], ['Статус', detail.cve_status || detail.record_type], ['Снимки', detail.snapshots_count], ['Источников', detail.sources.length]].map(([label, value]) => <div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-[10px] text-muted-foreground">{label}</div><div className="mono mt-1 text-sm font-semibold">{value}</div></div>)}</div>{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}{typeof product.conditions.vulnerable_version_range === 'string' && <code className="mt-1 block break-all text-[10px] text-muted-foreground">Исходный диапазон: {product.conditions.vulnerable_version_range}</code>}{product.version_ranges.map((range) => <code key={range.id} className="mt-1 block break-all rounded bg-secondary/50 p-1.5 text-[10px] text-muted-foreground">{formatVersionRange(range)}</code>)}{product.patch_status === 'PATCH_AVAILABLE' && <div className="mt-1 text-[10px] text-primary">Patch: {String(product.conditions.first_patched_version || 'доступен')}</div>}</div>)}</div>}</div><div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
+          <section className="space-y-2"><h3 className="field-label">Первоисточники</h3><SourceLinks links={detail.source_links} kinds={detail.sources} /></section>
           <TelegramPost key={detail.id+":"+detail.version} id={detail.id} version={detail.version} />
           </div></TabsContent></Tabs></>}</DialogContent></Dialog>
   </div>

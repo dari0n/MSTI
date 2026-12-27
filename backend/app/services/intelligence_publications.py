@@ -26,6 +26,7 @@ from app.services.chats import (
     publishing_globally_enabled,
 )
 from app.services.post_template import render_template
+from app.services.references import publication_links
 
 ALERT_KIND = "VULNERABILITY_ALERT"
 
@@ -157,6 +158,7 @@ def render_vulnerability_alert(
         fields["summary"] = "Описание источника:\n" + vulnerability.canonical_summary[:1600]
     if cve and cve.published_at:
         fields["date"] = f"Дата публикации: {cve.published_at.date().isoformat()}"
+    source_urls = publication_links(source_urls)
     if source_urls:
         fields["sources"] = "Источники:\n" + "\n".join(source_urls[:3])
     return render_template(template, fields)

@@ -1,7 +1,8 @@
 'use client'
 
+import { SourceLinks } from '@/components/SourceLinks'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, ExternalLink, FileJson, History, RefreshCw, Search } from 'lucide-react'
+import { ArrowLeft, FileJson, History, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -21,16 +22,6 @@ import type {
 const PAGE_SIZE = 10
 const emptyItems: OffsetPage<SourceItem> = { items: [], total: 0, limit: PAGE_SIZE, offset: 0 }
 const emptyHistory: OffsetPage<SourceFetch> = { items: [], total: 0, limit: PAGE_SIZE, offset: 0 }
-
-function externalUrl(value: string | null) {
-  if (!value) return null
-  try {
-    const url = new URL(value)
-    return ['https:', 'http:'].includes(url.protocol) ? url.toString() : null
-  } catch {
-    return null
-  }
-}
 
 function duration(value: number) {
   if (value < 1000) return `${value} мс`
@@ -103,7 +94,7 @@ export function SourceDetailsDialog({ source, onClose }: { source: IntelligenceS
   }
 
   const refresh = () => { if (tab === 'items') void loadItems(); else void loadHistory() }
-  const detailUrl = externalUrl(detail?.canonical_url || null)
+
 
   return <Dialog open onOpenChange={(open) => !open && onClose()}>
     <DialogContent className="flex max-h-[90dvh] min-w-0 flex-col overflow-hidden border-border bg-popover sm:max-w-4xl">
@@ -114,7 +105,7 @@ export function SourceDetailsDialog({ source, onClose }: { source: IntelligenceS
       {detail ? <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => setDetail(null)}><ArrowLeft className="mr-2 h-4 w-4" />К списку записей</Button>
-          {detailUrl && <a href={detailUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-xs text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Официальная запись<ExternalLink className="h-3.5 w-3.5" /></a>}
+          {detail?.canonical_url && <SourceLinks links={[{kind:"Первоисточник",url:detail.canonical_url}]} />}
         </div>
         <dl className="grid gap-3 rounded-md border border-border p-4 text-xs sm:grid-cols-2">
           <div><dt className="text-muted-foreground">Получено</dt><dd className="mt-1">{formatDate(detail.fetched_at)}</dd></div>
@@ -140,9 +131,9 @@ export function SourceDetailsDialog({ source, onClose }: { source: IntelligenceS
             </form>
             {error && <div role="alert" className="rounded-md border border-destructive/40 p-3 text-xs text-[#f3a49e]">{error}</div>}
             {loading ? <div className="space-y-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-24 w-full" />)}</div> : items.items.length === 0 ? <div className="py-12 text-center"><FileJson className="mx-auto mb-3 h-7 w-7 text-muted-foreground" /><p className="text-sm">{query ? 'По запросу ничего не найдено' : 'Записи ещё не получены'}</p></div> : <div className="space-y-3">{items.items.map((item) => {
-              const url = externalUrl(item.canonical_url)
+
               return <article key={item.id} className="min-w-0 rounded-md border border-border bg-card p-4">
-                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><button type="button" onClick={() => void openDetail(item)} disabled={detailLoading} className="min-w-0 break-all text-left font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{item.external_id}</button>{url && <a href={url} target="_blank" rel="noreferrer" aria-label={`Открыть официальную запись ${item.external_id}`} className="rounded p-1 text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ExternalLink className="h-4 w-4" /></a>}</div>
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><button type="button" onClick={() => void openDetail(item)} disabled={detailLoading} className="min-w-0 break-all text-left font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{item.external_id}</button>{item.canonical_url && <SourceLinks compact links={[{kind:"Источник",url:item.canonical_url}]} />}</div>
                 <p className="mt-2 line-clamp-3 break-words text-xs leading-5 text-muted-foreground">{item.content_preview || 'Текст отсутствует'}</p>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground"><span>Получено: {formatDate(item.fetched_at)}</span><span>Опубликовано: {formatDate(item.source_published_at)}</span></div>
               </article>

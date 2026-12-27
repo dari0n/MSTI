@@ -173,6 +173,8 @@ async def deliver_publication(
             active_bot = Bot(token=settings.telegram_bot_token)
         text = publication.payload["text"]
         options = {}
+        if ".onion" in text.lower():
+            options["disable_web_page_preview"] = True
         if publication.payload.get("parse_mode") == "MarkdownV2":
             text = format_telegram_post(text)
             options["parse_mode"] = "MarkdownV2"

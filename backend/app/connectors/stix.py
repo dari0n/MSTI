@@ -6,6 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.core.errors import AppError
+from app.services.references import reference
 
 CVE = re.compile(r"\bCVE-\d{4}-\d{4,18}\b", re.I | re.ASCII)
 PRODUCTS = {
@@ -86,12 +87,20 @@ def extract(obj, objects):
             linked[ref] = other
     text = title + " " + summary
     ids = {v.upper() for v in CVE.findall(text)}
+    refs = {}
     for item in [obj, *linked.values()]:
         ids.update(v.upper() for v in CVE.findall(field(item, "name", 500)))
         external = item.get("external_references", [])
         check(isinstance(external, list) and len(external) <= 100)
         for ext in external:
             check(isinstance(ext, dict))
+            name = ext.get("source_name")
+            if len(refs) < 50 and (
+                link := reference(
+                    ext.get("url"), name[:100] if isinstance(name, str) and name.strip() else "STIX"
+                )
+            ):
+                refs.setdefault(link["url"], link)
             value = field(ext, "external_id", 256)
             if CVE.fullmatch(value):
                 ids.add(value.upper())
@@ -105,6 +114,10 @@ def extract(obj, objects):
         "cves": sorted(ids),
         "products": [k for k, pattern in PRODUCTS.items() if re.search(pattern, text, re.I)],
     }
+    if refs:
+        data.update(
+            references=list(refs.values()), has_onion=any(r["onion"] for r in refs.values())
+        )
     return obj["id"], modified, revoked, data
 
 

@@ -223,3 +223,36 @@ async def test_dispatch_retries_stale_running_source_only(app, monkeypatch):
         monkeypatch.setattr("app.services.intelligence.sync_source", fake_sync)
         assert await dispatch_due_sources(db, app.state.settings) == 1
         assert dispatched == [stale.id]
+
+
+async def test_parallel_routes(app, monkeypatch):
+    import asyncio
+
+    from app.connectors.builtin import CONNECTORS, ConnectorError, FetchResult
+    from app.models.intelligence import SourceHealth
+
+    settings = app.state.settings.model_copy(update={"tor_proxy": "socks5h://127.0.0.1:9050"})
+    barrier = asyncio.Barrier(2)
+    routes = []
+
+    async def download(client, config, checkpoint):
+        routes.append(config.get("use_tor", False))
+        await asyncio.wait_for(barrier.wait(), 3)
+        if config.get("use_tor"):
+            raise ConnectorError("offline")
+        return FetchResult([], 200)
+
+    async with app.state.sessionmaker() as db:
+        for kind, tor in [("NVD_CVE", True), ("CISA_KEV", False)]:
+            monkeypatch.setattr(CONNECTORS[kind], "fetch", download)
+            src = await create_source(
+                db,
+                settings,
+                SourceCreate(name=kind, type=kind, config={"use_tor": tor}),
+                app.state.test_admin["id"],
+            )
+            src.health.next_run_at = utcnow()
+        await db.commit()
+        assert await dispatch_due_sources(db, settings) == 2
+        assert sorted(routes) == [False, True]
+        assert sorted(await db.scalars(select(SourceHealth.status))) == ["ERROR", "HEALTHY"]

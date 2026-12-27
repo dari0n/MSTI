@@ -180,7 +180,7 @@ class CISAConnector:
             cve_id=cve,
             title=f"{cve}: {item.get('vulnerabilityName', 'Known exploited vulnerability')}",
             summary=item.get("shortDescription", ""),
-            url=f"https://nvd.nist.gov/vuln/detail/{cve}",
+            url=f"https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext={cve}",
             published_at=parse_datetime(item.get("dateAdded")),
             modified_at=None,
             raw=item,

@@ -53,6 +53,8 @@ async def test_analytics(app, client, admin_auth):
         assert source["failed"] == source["succeeded"] == 1
         assert source["duration_ms"] == 99 and source["received"] == 5
         feed = (await client.get("/api/v1/vulnerabilities?q=1000")).json()["items"]
+        assert source["base_url"] == "https://example.org"
+        assert feed[0]["source_links"][0]["url"] == "https://example.org/advisory/123"
         assert feed[0]["possible_duplicates"] == ["CVE-2025-1001", "CVE-2025-1002"]
         events = (await client.get(f"/api/v1/vulnerabilities/{records[0].id}/lifecycle")).json()
         assert events[0]["label"] == "Добавлено в CISA KEV"

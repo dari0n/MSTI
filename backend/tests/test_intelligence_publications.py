@@ -690,3 +690,7 @@ async def test_auto_refresh_skips_unchanged_and_missing_message(app):
         record.cve.published_at = utcnow()
         text = render_vulnerability_alert(record, [], [], "CRITICAL")
         assert "Дата публикации" in text and "Источники:" not in text
+        post = render_vulnerability_alert(
+            record, [], ["http://test.onion", "javascript:1"], "CRITICAL"
+        )
+        assert "Onion-ссылка · http://test.onion" in post and "javascript:" not in post

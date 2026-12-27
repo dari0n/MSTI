@@ -100,9 +100,12 @@ async def quality(db, days):
         str(k): dict(received=r, created=c, updated=u, duration_ms=round(ms))
         for k, r, c, u, ms in counts
     }
-    names = {str(k): v for k, v in await db.execute(select(Source.id, Source.name))}
+    names = {
+        str(k): (v, url)
+        for k, v, url in await db.execute(select(Source.id, Source.name, Source.base_url))
+    }
     for source in report["sources"]:
-        source["name"] = names.get(source["id"], source["type"])
+        source["name"], source["base_url"] = names.get(source["id"], (source["type"], None))
         source.update(
             metrics.get(source["id"], dict(received=0, created=0, updated=0, duration_ms=None))
         )
@@ -249,6 +252,7 @@ async def availability(db, days):
             {
                 "id": str(src.id),
                 "name": src.name,
+                "base_url": src.base_url,
                 "state": state,
                 "last_success": success,
                 "failures": health.consecutive_failures if health else 0,

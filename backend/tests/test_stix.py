@@ -133,6 +133,10 @@ async def test_evidence(client, admin_auth, app):
         await ingest_record(db, src, CISAConnector().normalize({"cveID": "CVE-2024-3094"}))
         await db.commit()
     match = (await client.get(LIST)).json()["items"][0]["matches"][0]
+    evidence = (await client.get(LIST)).json()["items"][0]["evidence"]
+    assert evidence[0]["url"].startswith("https://www.cisa.gov/")
+    assert evidence[0]["cve"] == match["id"]
+    assert (await client.get(LIST + "?scope=no_cve")).json()["total"] == 0
     assert match == {"id": "CVE-2024-3094", "sources": ["CISA_KEV"], "kev": True}
 
 
@@ -178,3 +182,41 @@ def test_demo():
     assert rows[0][3]["cves"] == ["CVE-2024-3094"]
     assert rows[1][3]["products"] == ["Outlook"]
     assert rows[1][3]["confidence"] is None
+
+
+async def test_citations_filters_and_upgrade(client, admin_auth):
+    row = report()
+    assert (await client.post(IMPORT, json=bundle(row), headers=admin_auth)).json()["created"] == 1
+    row["external_references"] = [
+        dict(source_name="Lab", url=url)
+        for url in [
+            "http://test.ONION./x",
+            "http://test.ONION./x",
+            "https://example.org/a.onion",
+            "javascript:alert(1)",
+        ]
+    ]
+    assert (await client.post(IMPORT, json=bundle(row), headers=admin_auth)).json()["updated"] == 1
+    items = (await client.get(LIST + "?scope=onion")).json()["items"]
+    assert [r["onion"] for r in items[0]["references"]] == [True, False]
+    assert (await client.get(LIST + "?scope=no_cve")).json()["total"] == 1
+    row["external_references"].pop(0)
+    row["external_references"].pop(0)
+    assert (await client.post(IMPORT, json=bundle(row), headers=admin_auth)).status_code == 409
+
+
+def test_publication_links():
+    from app.services.references import publication_links
+
+    assert publication_links(
+        [
+            "http://test.onion",
+            "https://a.org/?q=.onion",
+            "https://x.onion@evil.org",
+            "https://a.org:99999",
+            "https://a.org/\n",
+            None,
+            "http://[",
+            "file:///etc",
+        ]
+    ) == ["🧅 Onion-ссылка · http://test.onion", "https://a.org/?q=.onion"]

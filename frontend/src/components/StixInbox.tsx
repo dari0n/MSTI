@@ -1,5 +1,6 @@
 'use client'
 
+import { SourceLinks } from '@/components/SourceLinks'
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { api, errorMessage, request } from '@/lib/api'
@@ -7,9 +8,14 @@ import { Button } from '@/components/ui/button'
 import { formatDate } from '@/components/StatusBadge'
 import { toast } from 'sonner'
 
+import type { Citation } from '@/lib/references'
+
 type Report = {
   id: string; modified: string; published: string; name: string; author: string | null
   description: string; products: string[]; confidence: number | null; reviewed: boolean
+  references?: Citation[]
+  has_onion?: boolean
+  evidence?: (Citation & {cve: string})[]
   matches: { id: string; sources: string[]; kev: boolean }[]
 }
 type Page = { items: Report[]; total: number }
@@ -21,6 +27,7 @@ export function StixInbox() {
 }
 
 function Inbox() {
+  const [scope, setScope] = useState('all')
   const [offset, setOffset] = useState(0)
   const [pending, setPending] = useState(true)
   const [page, setPage] = useState<Page>()
@@ -32,7 +39,7 @@ function Inbox() {
     let active = true
     async function refresh() {
       try {
-        const data = await api.get<Page>(`/stix/reports?offset=${offset}&pending=${pending}`)
+        const data = await api.get<Page>(`/stix/reports?offset=${offset}&pending=${pending}&scope=${scope}`)
         if (!active) return
         if (!data.items.length && offset) { setOffset(0); return }
         setPage(data)
@@ -44,7 +51,7 @@ function Inbox() {
     void refresh()
     const timer = window.setInterval(refresh, 60000)
     return () => { active = false; clearInterval(timer) }
-  }, [offset, pending, revision])
+  }, [offset, pending, revision, scope])
 
   async function update(action: () => Promise<void>) {
     setBusy(true)
@@ -60,6 +67,7 @@ function Inbox() {
     })
     toast.success(`Добавлено ${stats.created} · Обновлено ${stats.updated} · Пропущено ${stats.ignored} · Отозвано среди добавленных и обновлённых ${stats.revoked}`)
     setOffset(0)
+    setScope('all')
     setPending(true)
   }
 
@@ -80,6 +88,10 @@ function Inbox() {
       </label>
     </div>
     <div className="flex flex-wrap items-center gap-3 text-xs">
+      <select aria-label="Фильтр отчётов" className="rounded border bg-background p-2" value={scope}
+        onChange={event => { setScope(event.target.value); setOffset(0); setPage(undefined) }}>
+        <option value="all">Все типы</option><option value="no_cve">Без CVE</option><option value="onion">С Onion-ссылками</option>
+      </select>
       <label><input type="checkbox" checked={pending} onChange={() => {
         setPending(!pending); setOffset(0); setPage(undefined)
       }} /> Только непросмотренные</label>
@@ -90,13 +102,25 @@ function Inbox() {
       <summary className="cursor-pointer break-words">
         {r.name} · {formatDate(r.published)} {r.reviewed && '· Просмотрено'}
         {r.products.length > 0 && ' · ' + r.products.join(', ')}
+        {r.has_onion && ' · 🧅 Onion-ссылка'}
+        {!r.matches.length ? ' · Без CVE' : r.matches.some(m => m.sources.length) ? ' · Есть совпадения CVE' : ' · Пока нет совпадений'}
         {r.matches.some(m => m.kev) && ' · Есть CVE из KEV'}
       </summary>
       <div className="mt-3 space-y-2 break-words text-xs">
         <p>Автор по данным файла · {r.author || 'не указан'} · Оценка автора · {r.confidence == null ? 'нет' : r.confidence + '/100'}</p>
         <p className="whitespace-pre-wrap">{r.description}</p>
+        <SourceLinks links={r.references} />
         {!r.matches.length && <p>Идентификатор CVE не указан</p>}
-        {r.matches.map(m => <p key={m.id}>{m.id} · {m.sources.join(', ') || 'Нет совпадений в базе'}</p>)}
+        {r.matches.map(m => {
+          const links = r.evidence?.filter(link => link.cve === m.id) ?? []
+          const first = links.find(link => link.published_at)?.published_at
+          const hours = first ? Math.floor((Date.parse(first) - Date.parse(r.published)) / 3600000) : 0
+          return <section key={m.id} className="space-y-2 border-l-2 pl-3">
+            <h4 className="font-semibold">{m.id} · {m.sources.length ? 'Источников в MSTI — ' + m.sources.length : 'Нет совпадений в базе'}</h4>
+            {hours > 0 && <p>По датам публикаций отчёт опережает первую запись со ссылкой на {hours} ч.</p>}
+            <SourceLinks links={links} kinds={m.sources} />
+          </section>
+        })}
         <p className="text-muted-foreground">Совпадение CVE не подтверждает весь отчёт. KEV отмечает ранее зафиксированную эксплуатацию конкретной CVE.</p>
         {!r.reviewed && <Button size="sm" disabled={busy} onClick={() => void update(async () => {
           await api.post(`/stix/reports/${r.id}/review?modified=${encodeURIComponent(r.modified)}`)

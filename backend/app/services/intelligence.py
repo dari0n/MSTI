@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 from datetime import timedelta
@@ -6,7 +7,7 @@ from uuid import UUID
 
 import httpx
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.builtin import CONNECTORS, ConnectorError
 from app.core.config import Settings
@@ -31,6 +32,7 @@ from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, Sync
 from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
+from app.services.references import reference
 from app.services.source_transport import source_client, validate_route
 from app.services.statistics import possible_duplicates
 from app.services.timeline import capture
@@ -496,7 +498,12 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
 
 
 async def sync_source(
-    db: AsyncSession, settings: Settings, source_id: UUID, actor_id: UUID | None = None
+    db: AsyncSession,
+    settings: Settings,
+    source_id: UUID,
+    actor_id: UUID | None = None,
+    *,
+    write_lock: asyncio.Lock | None = None,
 ) -> SyncResult:
     source = await get_source(db, source_id)
     started = utcnow()
@@ -512,6 +519,8 @@ async def sync_source(
     created = updated = received = 0
     error = None
     http_status = None
+    history_id = history.id
+    failure = None
     config = {}
     try:
         config = source_config(settings, source, include_secret=True)
@@ -521,89 +530,96 @@ async def sync_source(
             fetch_result = await CONNECTORS[source.type].fetch(
                 client, config, source.health.checkpoint
             )
-        records = fetch_result.records
-        http_status = fetch_result.status
-        headers = fetch_result.headers
-        for record in records:
-            was_created, was_updated = await ingest_record(db, source, record)
-            created += int(was_created)
-            updated += int(was_updated)
-        received = len(records)
-        source.health.status = "HEALTHY"
-        source.health.consecutive_failures = 0
-        source.health.last_success_at = utcnow()
-        source.health.last_error = None
-        source.health.item_count = await db.scalar(
-            select(func.count()).select_from(SourceItem).where(SourceItem.source_id == source.id)
-        )
-        if fetch_result.checkpoint is not None:
-            source.health.checkpoint = fetch_result.checkpoint
-        elif headers.get("etag"):
-            source.health.checkpoint = {"etag": headers["etag"][:255]}
-        has_backlog = bool((fetch_result.checkpoint or {}).get("next_cursor"))
-        source.health.next_run_at = utcnow() + timedelta(
-            seconds=0 if has_backlog else source.poll_interval_seconds
-        )
-        history.status = "SUCCEEDED"
     except Exception as exc:
-        await db.rollback()
-        source = await get_source(db, source_id)
-        history = await db.scalar(
-            select(SourceFetchHistory)
-            .where(SourceFetchHistory.source_id == source.id)
-            .order_by(SourceFetchHistory.started_at.desc())
+        failure = exc
+
+    # Downloads overlap, but feeds can describe the same CVE.
+    async with write_lock or asyncio.Lock():
+        try:
+            if failure is not None:
+                raise failure
+            records = fetch_result.records
+            http_status = fetch_result.status
+            headers = fetch_result.headers
+            for record in records:
+                was_created, was_updated = await ingest_record(db, source, record)
+                created += int(was_created)
+                updated += int(was_updated)
+            received = len(records)
+            source.health.status = "HEALTHY"
+            source.health.consecutive_failures = 0
+            source.health.last_success_at = utcnow()
+            source.health.last_error = None
+            source.health.item_count = await db.scalar(
+                select(func.count())
+                .select_from(SourceItem)
+                .where(SourceItem.source_id == source.id)
+            )
+            if fetch_result.checkpoint is not None:
+                source.health.checkpoint = fetch_result.checkpoint
+            elif headers.get("etag"):
+                source.health.checkpoint = {"etag": headers["etag"][:255]}
+            has_backlog = bool((fetch_result.checkpoint or {}).get("next_cursor"))
+            source.health.next_run_at = utcnow() + timedelta(
+                seconds=0 if has_backlog else source.poll_interval_seconds
+            )
+            history.status = "SUCCEEDED"
+        except Exception as exc:
+            await db.rollback()
+            source = await get_source(db, source_id)
+            history = await db.get(SourceFetchHistory, history_id)
+            error = (
+                str(exc)[:1000]
+                if isinstance(exc, ConnectorError)
+                else f"{type(exc).__name__}: {str(exc)[:700]}"
+            )
+            if config.get("use_tor") and isinstance(exc, (ConnectorError, httpx.HTTPError)):
+                if not isinstance(exc.__cause__, AppError):
+                    error = (
+                        "Tor · не удалось получить бюллетень. "
+                        "Проверьте прокси и доступность источника."
+                    )
+                    if getattr(exc, "status", None):
+                        http_status = exc.status
+                        error += f" HTTP {http_status}"
+            source.health.status = "ERROR"
+            source.health.consecutive_failures += 1
+            source.health.last_error = error
+            source.health.next_run_at = utcnow() + timedelta(
+                seconds=min(source.poll_interval_seconds, 300)
+            )
+            history.status = "FAILED"
+            history.error = error
+        history.http_status = http_status
+        history.items_received = received
+        history.items_created = created
+        history.items_updated = updated
+        history.duration_ms = int((monotonic() - timer) * 1000)
+        history.finished_at = utcnow()
+        await add_audit(
+            db,
+            actor_user_id=actor_id,
+            actor_type="USER" if actor_id else "SYSTEM",
+            action="source.sync",
+            target_type="source",
+            target_id=str(source.id),
+            after={
+                "status": history.status,
+                "received": received,
+                "created": created,
+                "updated": updated,
+            },
+            reason=error,
         )
-        error = (
-            str(exc)[:1000]
-            if isinstance(exc, ConnectorError)
-            else f"{type(exc).__name__}: {str(exc)[:700]}"
+        await db.commit()
+        return SyncResult(
+            source_id=source.id,
+            status=history.status,
+            items_received=received,
+            items_created=created,
+            items_updated=updated,
+            error=error,
         )
-        if config.get("use_tor") and isinstance(exc, (ConnectorError, httpx.HTTPError)):
-            if not isinstance(exc.__cause__, AppError):
-                error = (
-                    "Tor · не удалось получить бюллетень. Проверьте прокси и доступность источника."
-                )
-                if getattr(exc, "status", None):
-                    http_status = exc.status
-                    error += f" HTTP {http_status}"
-        source.health.status = "ERROR"
-        source.health.consecutive_failures += 1
-        source.health.last_error = error
-        source.health.next_run_at = utcnow() + timedelta(
-            seconds=min(source.poll_interval_seconds, 300)
-        )
-        history.status = "FAILED"
-        history.error = error
-    history.http_status = http_status
-    history.items_received = received
-    history.items_created = created
-    history.items_updated = updated
-    history.duration_ms = int((monotonic() - timer) * 1000)
-    history.finished_at = utcnow()
-    await add_audit(
-        db,
-        actor_user_id=actor_id,
-        actor_type="USER" if actor_id else "SYSTEM",
-        action="source.sync",
-        target_type="source",
-        target_id=str(source.id),
-        after={
-            "status": history.status,
-            "received": received,
-            "created": created,
-            "updated": updated,
-        },
-        reason=error,
-    )
-    await db.commit()
-    return SyncResult(
-        source_id=source.id,
-        status=history.status,
-        items_received=received,
-        items_created=created,
-        items_updated=updated,
-        error=error,
-    )
 
 
 async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
@@ -625,9 +641,22 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
             or_(SourceHealth.next_run_at.is_(None), SourceHealth.next_run_at <= now),
         )
     )
-    due = list(result.scalars().unique())
-    for source in due:
-        await sync_source(db, settings, source.id)
+    due = [source.id for source in result.scalars().unique()]
+    if len(due) == 1:
+        await sync_source(db, settings, due[0])
+    elif due:
+        # One source per built-in type. Release the scheduler's read transaction.
+        await db.commit()
+        sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+        lock = asyncio.Lock()
+
+        async def run(key):
+            async with sessions() as session:
+                await sync_source(session, settings, key, write_lock=lock)
+
+        async with asyncio.TaskGroup() as group:
+            for key in due:
+                group.create_task(run(key))
     return len(due)
 
 
@@ -734,12 +763,24 @@ async def list_vulnerabilities(
 
 async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -> dict:
     cve = vulnerability.cve
-    source_types = await db.scalars(
-        select(Source.type)
-        .join(SourceItem, SourceItem.source_id == Source.id)
-        .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
-        .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
-    )
+    citations = (
+        await db.execute(
+            select(Source.type, SourceItem.canonical_url, SourceItem.source_published_at)
+            .join(SourceItem, SourceItem.source_id == Source.id)
+            .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
+            .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
+            .order_by(
+                SourceItem.source_published_at.asc().nulls_last(),
+                Source.type,
+                SourceItem.canonical_url,
+            )
+        )
+    ).all()
+    source_types = [kind for kind, _, _ in citations]
+    links = {}
+    for kind, url, date in citations:
+        if link := reference(url, kind):
+            links.setdefault((kind, url), dict(**link, published_at=date))
     published_at = cve.published_at if cve else None
     modified_at = cve.last_modified_at if cve else None
     if cve is None:
@@ -770,6 +811,7 @@ async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -
         "first_seen_at": vulnerability.first_seen_at,
         "last_seen_at": vulnerability.last_seen_at,
         "sources": sorted(set(source_types)),
+        "source_links": list(links.values()),
     }
 
 

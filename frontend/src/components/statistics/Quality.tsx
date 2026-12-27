@@ -1,8 +1,9 @@
+import { SourceLinks } from '@/components/SourceLinks'
 import { useReport } from './useReport'
 import { formatDate } from '@/components/StatusBadge'
 
 const labels={STALE:'Задержка',FRESH:'Актуально',DISABLED:'Отключён',NO_SUCCESS:'Нет успехов',CLOCK_SKEW:'Проверьте часы'}
-type Source = {id:string;name:string;type:string;freshness:keyof typeof labels;failed:number;succeeded:number;received:number;created:number;updated:number;duration_ms:number|null;last_success_at:string|null}
+type Source = {id:string;name:string;base_url?:string;type:string;freshness:keyof typeof labels;failed:number;succeeded:number;received:number;created:number;updated:number;duration_ms:number|null;last_success_at:string|null}
 export default function Quality({days,revision}:{days:number;revision:number}) {
   const report=useReport<{sources:Source[]}>('/analytics/quality?days='+days,revision)
   if (!report?.data) return <p role="status">{report?.error||'Обновление…'}</p>
@@ -17,7 +18,7 @@ export default function Quality({days,revision}:{days:number;revision:number}) {
         const n=s.succeeded+s.failed
         const percent=n?Math.round(s.succeeded*100/n):0
         return <tr className="border-t" key={s.id}>
-          <th className="p-3">{s.name}<div className="font-normal text-muted-foreground">{s.type}</div></th>
+          <th className="p-3">{s.name}{s.base_url && <SourceLinks compact links={[{kind:"Лента",url:s.base_url}]} />}<div className="font-normal text-muted-foreground">{s.type}</div></th>
           <td className="p-3">{labels[s.freshness]}</td>
           <td className="p-3">{n?<>{percent}% · {s.succeeded}/{n}<div className="mt-2 h-1 rounded bg-secondary"><div className="h-full rounded bg-primary" style={{width:percent+'%'}} /></div></>:'Нет запусков'}</td>
           <td className={s.failed?'p-3 text-amber-300':'p-3'}>{s.failed}</td>

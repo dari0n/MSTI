@@ -301,6 +301,7 @@ export interface Vulnerability {
   first_seen_at: string
   last_seen_at: string
   sources: string[]
+  source_links?: import('@/lib/references').Citation[]
 }
 
 export interface VersionRange {

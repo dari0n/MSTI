@@ -1,8 +1,9 @@
+import { SourceLinks } from '@/components/SourceLinks'
 import { useReport } from './useReport'
 import { formatDate } from '@/components/StatusBadge'
 
 const states={FRESH:'В порядке',ERROR:'Ошибка сбора',STALE:'Задержка',RUNNING:'Идёт сбор',DISABLED:'Отключён',NO_SUCCESS:'Нет успешных проверок',CLOCK_SKEW:'Проверьте часы'}
-type Source={id:string;name:string;state:keyof typeof states;last_success:string|null;next_run:string|null;failures:number;daily:[number,number][]}
+type Source={id:string;name:string;base_url?:string;state:keyof typeof states;last_success:string|null;next_run:string|null;failures:number;daily:[number,number][]}
 type Data={as_of:string;days:string[];sources:Source[]}
 export default function Availability({days, revision}:{days:number;revision:number}){
   const report=useReport<Data>('/analytics/availability?days='+days,revision)
@@ -24,7 +25,7 @@ export default function Availability({days, revision}:{days:number;revision:numb
       <thead><tr>{['Источник','Сейчас','Успешно','Последний успех','Следующий запуск',...data.days.map(d=>d.slice(5).split('-').reverse().join('.'))].map(h=><th key={h} className="px-2 py-3 font-medium text-muted-foreground">{h}</th>)}</tr></thead>
       <tbody>{[...data.sources].sort((a,b)=>Number(['FRESH','DISABLED'].includes(a.state))-Number(['FRESH','DISABLED'].includes(b.state))).map(s=>{
         const ok=s.daily.reduce((sum,[n])=>sum+n,0),total=s.daily.reduce((sum,[a,b])=>sum+a+b,0)
-        return <tr key={s.id} className="border-t"><th className="sticky left-0 bg-card p-2">{s.name}</th>
+        return <tr key={s.id} className="border-t"><th className="sticky left-0 bg-card p-2">{s.name}{s.base_url && <SourceLinks compact links={[{kind:"Лента",url:s.base_url}]} />}</th>
           <td className="p-2">{states[s.state]}{s.failures>0&&s.state==='ERROR'?' · подряд '+s.failures:''}</td>
           <td className="p-2">{total?Math.round(100*ok/total)+'% · '+ok+'/'+total:'—'}</td>
           <td className="p-2">{s.last_success?formatDate(s.last_success):'—'}</td>
