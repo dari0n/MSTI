@@ -28,6 +28,7 @@ class VendorProductIn(BaseModel):
 
 class ChatSettingsIn(BaseModel):
     daily_at: str = Field(default="", pattern=r"^(([01][0-9]|2[0-3]):[0-5][0-9])?$")
+    signal_alerts: bool = Field(default=False, strict=True)
     edit_updates: bool = Field(default=False, strict=True)
     post_template: str = Field(default="", max_length=1000)
     check_template = field_validator("post_template")(validate_template)

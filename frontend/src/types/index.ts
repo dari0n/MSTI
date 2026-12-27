@@ -54,6 +54,7 @@ export interface VendorProduct {
 
 export interface ChatSettings {
   daily_at?: string
+  signal_alerts?: boolean
   edit_updates?: boolean
   post_template?: string
   language: string

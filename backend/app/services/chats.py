@@ -45,6 +45,7 @@ def chat_to_out(chat: TelegramChat) -> TelegramChatOut:
             exploit_intelligence=settings.exploit_filter,
             weekly_digest=settings.weekly_digest_settings,
             daily_at=settings.daily_at or "",
+            signal_alerts=bool(settings.signal_alerts),
             edit_updates=bool(settings.edit_updates),
             post_template=settings.post_template or "",
             publication_mode=settings.publication_mode,
@@ -177,6 +178,8 @@ def _apply_settings(settings: TelegramChatSettings, payload: ChatSettingsIn) -> 
     settings.weekly_digest_settings = payload.weekly_digest
     if "daily_at" in payload.model_fields_set:
         settings.daily_at = payload.daily_at
+    if "signal_alerts" in payload.model_fields_set:
+        settings.signal_alerts=payload.signal_alerts
     if "edit_updates" in payload.model_fields_set:
         settings.edit_updates = payload.edit_updates
     if "post_template" in payload.model_fields_set:

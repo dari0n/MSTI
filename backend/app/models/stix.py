@@ -15,3 +15,6 @@ class StixBulletin(Base):
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     data: Mapped[dict] = mapped_column(JSON)
+    decision: Mapped[str] = mapped_column(String(24), default="unknown", server_default="unknown")
+    revision: Mapped[int] = mapped_column(default=1, server_default="1")
+    first_import: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

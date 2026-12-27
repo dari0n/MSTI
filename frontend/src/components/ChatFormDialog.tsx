@@ -32,6 +32,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
   const [vendorProducts, setVendorProducts] = useState<VendorProduct[]>([])
   const [mode, setMode] = useState<'AUTOMATIC' | 'APPROVAL_REQUIRED'>('APPROVAL_REQUIRED')
   const [daily,setDaily]=useState('')
+  const [signals,setSignals]=useState(false)
   const [edits,setEdits]=useState(false)
   const [template,setTemplate] = useState('')
   const [frequency, setFrequency] = useState(60)
@@ -47,6 +48,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
     setVendorProducts(chat?.settings.vendor_products || [])
     setMode(chat?.settings.publication_mode || 'APPROVAL_REQUIRED')
     setDaily(chat?.settings.daily_at||'')
+    setSignals(!!chat?.settings.signal_alerts)
     setEdits(!!chat?.settings.edit_updates)
     setTemplate(chat?.settings.post_template || '')
     setFrequency(chat?.settings.publication_frequency_seconds ?? 60)
@@ -59,7 +61,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
       if (chat) {
         await api.patch(`/telegram/chats/${chat.id}`, {
           title, description: description || null,
-          settings: { ...chat.settings, daily_at:mode==='AUTOMATIC'?daily:'', edit_updates:mode==='AUTOMATIC'&&edits, post_template:template, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
+          settings: { ...chat.settings, daily_at:mode==='AUTOMATIC'?daily:'', signal_alerts:mode==='AUTOMATIC'&&signals, edit_updates:mode==='AUTOMATIC'&&edits, post_template:template, severity, categories, vendor_products: vendorProducts, publication_mode: mode, publication_frequency_seconds: frequency },
         }, { 'If-Match': `"${chat.resource_version}"` })
         toast.success('Настройки чата обновлены')
       } else {
@@ -87,6 +89,8 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
           <label className="flex items-center gap-2"><input type="checkbox" checked={!!daily} onChange={e=>setDaily(e.target.checked?'09:00':'')}/>Ежедневный дайджест</label>
           {daily&&<label className="flex flex-wrap items-center gap-2 text-xs">Публикации за вчера · часовой пояс MSTI
             <input type="time" className="rounded border bg-background p-2" value={daily} onChange={e=>setDaily(e.target.value)}/></label>}
+          <label className="flex items-center gap-2"><input type="checkbox" checked={signals} onChange={e=>setSignals(e.target.checked)}/>Ранние сигналы · поступления и решения без данных отчёта</label>
+          <p className="text-xs text-muted-foreground">Эти уведомления действуют для всей очереди, независимо от фильтров продуктов и риска.</p>
           <label className="flex items-center gap-2"><input type="checkbox" checked={edits} onChange={e=>setEdits(e.target.checked)}/>Обновлять отправленные автопосты</label>
           <p className="text-xs text-muted-foreground">Бот исправит исходное сообщение при изменении карточки. Требуется включённая автопубликация. Ручные посты остаются без изменений.</p>
         </div>}

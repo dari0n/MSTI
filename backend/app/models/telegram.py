@@ -50,6 +50,7 @@ class TelegramChatSettings(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         JSON, default=lambda: {"confirmed": True, "kev": True, "public_poc": False}
     )
     daily_at: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    signal_alerts: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     edit_updates: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     post_template: Mapped[str] = mapped_column(Text, default="", server_default="")
     publication_mode: Mapped[str] = mapped_column(String(30), default="APPROVAL_REQUIRED")

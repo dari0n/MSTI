@@ -13,6 +13,7 @@ from app.core.errors import AppError, conflict, not_found
 from app.models.base import utcnow
 from app.models.intelligence import CVERecord, Source, SourceItem, VulnerabilitySource
 from app.models.stix import StixBulletin
+from app.services import signals
 from app.services.audit import add_audit
 from app.services.references import reference
 
@@ -60,6 +61,8 @@ async def import_bundle(request: Request, db: DB, context: Admin):
                 and row.data
                 == {k: v for k, v in data.items() if k not in ("references", "has_onion")}
             ):
+                row.revision += 1
+                row.decision = "unknown"
                 row.data = data
                 row.reviewed = False
                 result["updated"] += 1
@@ -70,10 +73,12 @@ async def import_bundle(request: Request, db: DB, context: Admin):
                 result["ignored"] += 1
                 continue
             result["updated"] += 1
+            row.revision += 1
         else:
-            row = StixBulletin(id=key)
+            row = StixBulletin(id=key, first_import=utcnow())
             db.add(row)
             result["created"] += 1
+        row.decision = "unknown"
         row.modified = modified
         row.imported = utcnow()
         row.revoked = revoked
@@ -81,6 +86,9 @@ async def import_bundle(request: Request, db: DB, context: Admin):
         row.data = {} if revoked else data
         result["revoked"] += int(revoked)
     try:
+        active = result["created"] + result["updated"] - result["revoked"]
+        if active:
+            await signals.notify(db, f"Поступило новых или обновлённых сигналов — {active}.")
         await add_audit(
             db,
             actor_user_id=context.user.id,
@@ -102,9 +110,13 @@ async def reports(
     _: Admin,
     offset: Annotated[int, Query(ge=0)] = 0,
     pending: bool = True,
+    decision: signals.Decision | None = None,
+    early: bool = False,
     scope: Literal["all", "onion", "no_cve"] = "all",
 ):
     query = select(StixBulletin).where(StixBulletin.revoked.is_(False))
+    if decision:
+        query = query.where(StixBulletin.decision == decision)
     if scope == "onion":
         query = query.where(StixBulletin.data["has_onion"].as_boolean().is_(True))
     elif scope == "no_cve":
@@ -144,6 +156,8 @@ async def reports(
                     dict(**link, cve=key, published_at=utc(date) if date else None)
                 )
             evidence[key].add(kind)
+    pool = await signals.candidates(db, rows) if early else []
+    patches = await signals.fixes(db, ids) if early else {}
     items = []
     for row in rows:
         matches = [
@@ -158,6 +172,11 @@ async def reports(
                 "imported": utc(row.imported),
                 "reviewed": row.reviewed,
                 "matches": matches,
+                "decision": row.decision,
+                "revision": row.revision,
+                "first_import": utc(row.first_import) if row.first_import else None,
+                "suggestions": signals.suggestions(row.data, pool) if pool and not matches else [],
+                "fixes": {key: patches[key] for key in row.data["cves"] if key in patches},
                 "evidence": sorted(
                     [link for key in row.data["cves"] for link in citations[key]],
                     key=lambda r: (
@@ -191,3 +210,39 @@ async def review(key: str, modified: datetime, db: DB, context: Admin):
         )
         await db.commit()
     return {"reviewed": True}
+
+
+@router.post("/reports/{key}/decision")
+async def decide(
+    key: str, modified: datetime, revision: int, decision: signals.Decision, db: DB, context: Admin
+):
+    row = await db.get(StixBulletin, key, with_for_update=True)
+    if not row or row.revoked:
+        raise not_found("STIX report")
+    if not modified.tzinfo or utc(modified) != utc(row.modified) or revision != row.revision:
+        raise conflict("STIX_CONFLICT", "Сигнал изменился, обновите список")
+    previous = row.decision
+    if previous != decision:
+        row.decision = decision
+        row.revision += 1
+        await add_audit(
+            db,
+            actor_user_id=context.user.id,
+            action="stix.decision",
+            target_type="stix",
+            target_id=key,
+            before={"decision": previous},
+            after={"decision": decision, "revision": row.revision},
+        )
+        if decision in {"confirmed", "exploited", "patched", "refuted"}:
+            await signals.notify(
+                db,
+                {
+                    "confirmed": "Аналитик подтвердил сигнал по нескольким источникам.",
+                    "exploited": "Аналитик подтвердил эксплуатацию.",
+                    "patched": "Аналитик отметил выход исправления.",
+                    "refuted": "Аналитик опроверг сигнал.",
+                }[decision],
+            )
+        await db.commit()
+    return {"decision": row.decision, "revision": row.revision}

@@ -22,6 +22,7 @@ from app.models.system import Operation
 from app.models.telegram import Publication, PublicationHistory, TelegramChat
 from app.services.chats import publishing_globally_enabled
 from app.services.intelligence_publications import auto_first_enabled, candidates
+from app.services.signals import ALERT
 from app.services.telegram_schedule import DIGEST, queue_digests, schedule
 
 logger = get_logger(__name__)
@@ -104,6 +105,12 @@ async def deliver_publication(
         and (not await auto_first_enabled(db) or chat.settings.publication_mode != "AUTOMATIC")
     ):
         blocked_reason = "Automatic publishing disabled"
+    if publication.kind == ALERT and (
+        not chat.settings
+        or not chat.settings.signal_alerts
+        or chat.settings.publication_mode != "AUTOMATIC"
+    ):
+        blocked_reason = "Signal alerts disabled"
     if publication.kind == DIGEST and (
         chat.settings.publication_mode != "AUTOMATIC"
         or not chat.settings.daily_at

@@ -220,3 +220,86 @@ def test_publication_links():
             "file:///etc",
         ]
     ) == ["🧅 Onion-ссылка · http://test.onion", "https://a.org/?q=.onion"]
+
+
+async def test_signal_decisions_and_notices(client, admin_auth, app):
+    from app.models.telegram import TelegramChat, TelegramChatSettings
+    from app.services.publisher import deliver_publication
+
+    async with app.state.sessionmaker() as db:
+        for i in range(2):
+            db.add(
+                TelegramChat(
+                    title="test",
+                    telegram_chat_id=-100 - i,
+                    enabled=True,
+                    settings=TelegramChatSettings(
+                        signal_alerts=bool(i), publication_mode="AUTOMATIC"
+                    ),
+                )
+            )
+        await db.commit()
+    row = report()
+    for _ in range(2):
+        assert (await client.post(IMPORT, json=bundle(row), headers=admin_auth)).status_code == 200
+    record = (await client.get(LIST + "?early=true")).json()["items"][0]
+    assert record["decision"] == "unknown"
+    path = LIST + "/" + row["id"] + "/decision"
+    params = dict(modified=record["modified"], revision=1, decision="confirmed")
+    assert (await client.post(path, params=params, headers=admin_auth)).json()["revision"] == 2
+    assert (await client.post(path, params=params, headers=admin_auth)).status_code == 409
+    assert (await client.get(LIST + "?decision=confirmed")).json()["total"] == 1
+    assert (
+        await client.post(path, params=params | dict(decision="invalid"), headers=admin_auth)
+    ).status_code == 422
+    async with app.state.sessionmaker() as db:
+        notices = (await db.scalars(select(Publication))).all()
+        assert len(notices) == 2
+        assert all(
+            "Exchange" not in str(n.payload) and row["id"] not in str(n.payload) for n in notices
+        )
+        notices[0].chat.settings.signal_alerts = False
+        await db.commit()
+        assert (
+            await deliver_publication(db, app.state.settings, notices[0].id, bot=object())
+        ).status == "BLOCKED"
+    row["modified"] = "2026-02-01T00:00:00.000Z"
+    assert (await client.post(IMPORT, json=bundle(row), headers=admin_auth)).json()["updated"] == 1
+    current = (await client.get(LIST)).json()["items"][0]
+    assert current["first_import"] == record["first_import"]
+    assert current["decision"] == "unknown" and current["revision"] == 3
+
+
+async def test_signal_suggestions_and_fixes(client, admin_auth, app):
+    from sqlalchemy import update
+
+    from app.models.intelligence import AffectedProduct
+
+    async with app.state.sessionmaker() as db:
+        src = Source(name="CISA", type="CISA_KEV", base_url="https://example.org")
+        db.add(src)
+        await db.flush()
+        for suffix, version in [(1, "2.10"), (2, "2.11")]:
+            await ingest_record(
+                db,
+                src,
+                CISAConnector().normalize(
+                    dict(
+                        cveID=f"CVE-2025-111{suffix}",
+                        product="Postfix",
+                        shortDescription="Postfix " + version + " address parsing",
+                    )
+                ),
+            )
+        await db.execute(update(AffectedProduct).values(patch_status="PATCH_AVAILABLE"))
+        await db.commit()
+    signal = report() | dict(name="Postfix 2.10 address parsing")
+    known = report() | dict(name="CVE-2025-1111")
+    assert (await client.post(IMPORT, json=bundle(signal, known), headers=admin_auth)).json()[
+        "created"
+    ] == 2
+    results = {r["id"]: r for r in (await client.get(LIST + "?early=true")).json()["items"]}
+    found = results[signal["id"]]
+    assert not found["matches"]
+    assert [v["id"] for v in found["suggestions"]] == ["CVE-2025-1111"]
+    assert results[known["id"]]["fixes"]["CVE-2025-1111"][0]["product"] == "Postfix"

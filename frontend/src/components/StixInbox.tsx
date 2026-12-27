@@ -10,7 +10,10 @@ import { toast } from 'sonner'
 
 import type { Citation } from '@/lib/references'
 
-type Report = {
+import { SignalAssessment, DecisionBadge, DecisionOptions, type Assessment } from '@/components/SignalAssessment'
+import { leadTime } from '@/lib/signals'
+
+type Report = Assessment & {
   id: string; modified: string; published: string; name: string; author: string | null
   description: string; products: string[]; confidence: number | null; reviewed: boolean
   references?: Citation[]
@@ -21,15 +24,16 @@ type Report = {
 type Page = { items: Report[]; total: number }
 type Stats = { created: number; updated: number; ignored: number; revoked: number }
 
-export function StixInbox() {
+export function StixInbox({early = false}: {early?: boolean}) {
   const { user } = useAuth()
-  return user?.permissions.includes('source:write') ? <Inbox /> : null
+  return user?.permissions.includes('source:write') ? <Inbox early={early} /> : null
 }
 
-function Inbox() {
+function Inbox({early}: {early: boolean}) {
+  const [decision, setDecision] = useState('')
   const [scope, setScope] = useState('all')
   const [offset, setOffset] = useState(0)
-  const [pending, setPending] = useState(true)
+  const [pending, setPending] = useState(!early)
   const [page, setPage] = useState<Page>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -39,7 +43,7 @@ function Inbox() {
     let active = true
     async function refresh() {
       try {
-        const data = await api.get<Page>(`/stix/reports?offset=${offset}&pending=${pending}&scope=${scope}`)
+        const data = await api.get<Page>(`/stix/reports?offset=${offset}&pending=${pending}&scope=${scope}&early=${early}${decision ? '&decision='+decision : ''}`)
         if (!active) return
         if (!data.items.length && offset) { setOffset(0); return }
         setPage(data)
@@ -51,7 +55,7 @@ function Inbox() {
     void refresh()
     const timer = window.setInterval(refresh, 60000)
     return () => { active = false; clearInterval(timer) }
-  }, [offset, pending, revision, scope])
+  }, [offset, pending, revision, scope, decision, early])
 
   async function update(action: () => Promise<void>) {
     setBusy(true)
@@ -68,14 +72,15 @@ function Inbox() {
     toast.success(`Добавлено ${stats.created} · Обновлено ${stats.updated} · Пропущено ${stats.ignored} · Отозвано среди добавленных и обновлённых ${stats.revoked}`)
     setOffset(0)
     setScope('all')
-    setPending(true)
+    setDecision('')
+    setPending(!early)
   }
 
-  return <section className="panel space-y-4 p-5" aria-label="Отчёты STIX">
+  return <section className="panel space-y-4 p-5" aria-label={early ? 'Ранние сигналы' : 'Отчёты STIX'}>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="font-semibold" aria-live="polite">{pending ? 'На проверке' : 'Все отчёты'} · STIX 2.1 · {page?.total ?? '…'}</h2>
-        <p className="text-xs text-muted-foreground">Локальный импорт JSON до 1 МиБ. Без отправки в Telegram.</p>
+        <h2 className="font-semibold" aria-live="polite">{early ? 'Сигналы' : pending ? 'На проверке' : 'Все отчёты'} · STIX 2.1 · {page?.total ?? '…'}</h2>
+        <p className="text-xs text-muted-foreground">Локальный импорт JSON до 1 МиБ. Содержимое отчётов остаётся в MSTI.</p>
       </div>
       <label className="text-xs">Загрузить Bundle
         <input type="file" accept=".json,.stix,application/json,application/stix+json" disabled={busy}
@@ -88,7 +93,11 @@ function Inbox() {
       </label>
     </div>
     <div className="flex flex-wrap items-center gap-3 text-xs">
-      <select aria-label="Фильтр отчётов" className="rounded border bg-background p-2" value={scope}
+      {early && <select aria-label="Решение аналитика" className="rounded border bg-background p-2" value={decision}
+        onChange={event => { setDecision(event.target.value); setOffset(0); setPage(undefined) }}>
+        <option value="">Все решения</option><DecisionOptions />
+      </select>}
+      <select aria-label="Фильтр отчётов"  className="rounded border bg-background p-2" value={scope}
         onChange={event => { setScope(event.target.value); setOffset(0); setPage(undefined) }}>
         <option value="all">Все типы</option><option value="no_cve">Без CVE</option><option value="onion">С Onion-ссылками</option>
       </select>
@@ -98,8 +107,10 @@ function Inbox() {
       <Button size="sm" variant="outline" onClick={() => setRevision(n => n + 1)}>Обновить отчёты</Button>
       {error && <span role="alert">{error}</span>}
     </div>
+    {page?.total === 0 && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">Нет записей. Измените фильтры или загрузите файл STIX.</p>}
     {page?.items.map(r => <details key={r.id + r.modified} className="border-t pt-3 text-sm">
       <summary className="cursor-pointer break-words">
+        {early && <DecisionBadge value={r.decision} />}
         {r.name} · {formatDate(r.published)} {r.reviewed && '· Просмотрено'}
         {r.products.length > 0 && ' · ' + r.products.join(', ')}
         {r.has_onion && ' · 🧅 Onion-ссылка'}
@@ -107,6 +118,10 @@ function Inbox() {
         {r.matches.some(m => m.kev) && ' · Есть CVE из KEV'}
       </summary>
       <div className="mt-3 space-y-2 break-words text-xs">
+        {early && <SignalAssessment key={r.revision} item={r} busy={busy} save={value => void update(async () => {
+          await api.post(`/stix/reports/${r.id}/decision?modified=${encodeURIComponent(r.modified)}&revision=${r.revision}&decision=${value}`)
+          toast.success('Решение сохранено')
+        })} />}
         <p>Автор по данным файла · {r.author || 'не указан'} · Оценка автора · {r.confidence == null ? 'нет' : r.confidence + '/100'}</p>
         <p className="whitespace-pre-wrap">{r.description}</p>
         <SourceLinks links={r.references} />
@@ -114,10 +129,16 @@ function Inbox() {
         {r.matches.map(m => {
           const links = r.evidence?.filter(link => link.cve === m.id) ?? []
           const first = links.find(link => link.published_at)?.published_at
-          const hours = first ? Math.floor((Date.parse(first) - Date.parse(r.published)) / 3600000) : 0
+          const lead = leadTime(r.published,first)
+          const received = leadTime(r.imported,first)
           return <section key={m.id} className="space-y-2 border-l-2 pl-3">
             <h4 className="font-semibold">{m.id} · {m.sources.length ? 'Источников в MSTI — ' + m.sources.length : 'Нет совпадений в базе'}</h4>
-            {hours > 0 && <p>По датам публикаций отчёт опережает первую запись со ссылкой на {hours} ч.</p>}
+            {lead && <p>По датам публикаций отчёт опережает первую запись со ссылкой на {lead}.</p>}
+            {early && received && <p>Текущая версия поступила в MSTI раньше этой публикации на {received}.</p>}
+            {early && m.kev && <p className="font-medium text-red-700 dark:text-red-300">CISA KEV · эксплуатация этой CVE зафиксирована</p>}
+            {early && r.fixes?.[m.id]?.map((fix,index) => <p key={index} className="text-green-700 dark:text-green-300">
+              {fix.product || m.id} · {fix.fixed ? 'Исправлено в версии ' + fix.fixed : 'Указано наличие исправления'}
+            </p>)}
             <SourceLinks links={links} kinds={m.sources} />
           </section>
         })}
