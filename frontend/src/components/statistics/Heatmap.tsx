@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useWorkspace } from '@/components/Workspace'
-import { tagStyle } from '@/lib/workspace'
+import { chipStyle } from '@/lib/workspace'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { feedUrl, parseTags } from '@/lib/feed'
@@ -47,29 +47,29 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <input className={input} aria-label="Найти тег" placeholder="Тег или компонент" value={query} onChange={e=>setQuery(e.target.value)} />
-      {tags.map(tag=><button style={tagStyle(prefs.colors,tag)} key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change(tags.filter(t=>t!==tag),range)}}>#{tag} ×</button>)}
+      {tags.map(tag=><button style={chipStyle(prefs,tag)} key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change(tags.filter(t=>t!==tag),range)}}>#{tag} ×</button>)}
       {options?.error && <span role="alert">{options.error}</span>}
       {query && options?.data?.length===0 && <span>Тег не найден</span>}
-      {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={tagStyle(prefs.colors,t.label)} key={t.label}
+      {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={chipStyle(prefs,t.label)} key={t.label}
         className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change([...tags,t.label],range);setQuery('')}}>+ {t.label}</button>)}
     </div>
-    <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>
+    <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Цвет показывает уровень CVSS, насыщенность — число записей. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>
     {!data ? <p role="status">{result?.error || 'Обновление…'}</p> : <>
       <div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{total}</strong> за период
         <span className="ml-auto text-xs text-muted-foreground">0</span>
-        <span className="h-2 w-24 rounded bg-gradient-to-r from-primary/10 to-primary" />{max}
+        <span className="h-2 w-24 rounded bg-gradient-to-r from-muted-foreground/10 to-muted-foreground/60" />{max}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-separate border-spacing-1 text-center text-xs tabular-nums">
           <thead><tr><th className="text-left">CVSS</th>{data.days.map(d=><th key={d} className="pb-2 font-normal text-muted-foreground">{d.slice(5).split('-').reverse().join('.')}</th>)}</tr></thead>
-          <tbody>{scale.filter(([k])=>range==='all'||k!=='none').map(([key,label])=><tr key={key}>
-            <th className="sticky left-0 whitespace-nowrap bg-card pr-2 text-left font-medium">{label}</th>
+          <tbody>{scale.filter(([k])=>range==='all'||k!=='none').map(([key,label])=><tr data-risk={key} key={key}>
+            <th className="sticky left-0 whitespace-nowrap bg-card pr-2 text-left font-medium"><span className="risk-badge">{label}</span></th>
             {data.days.map(day=>{
               const id=day+'/'+key, count=counts.get(id)??0
               return <td key={day}><button disabled={!count} aria-label={day+' · '+label+' · '+count}
                 aria-pressed={cell===id} onClick={()=>change(tags,range,cell===id?'':id)}
                 className="heat-cell h-10 w-full min-w-10 rounded-md font-semibold hover:ring-1 aria-pressed:ring-2 aria-pressed:ring-primary disabled:bg-secondary/40 disabled:text-muted-foreground"
-                style={count ? {backgroundColor:'rgba(100,220,174,'+(.18+.8*Math.sqrt(count/max))+')',color:count/max>.22?'#091c17':'#fff'}:{}}>{count||'·'}</button></td>
+                style={count ? {backgroundColor:'color-mix(in srgb, var(--risk) '+(10+33*Math.sqrt(count/max))+'%, hsl(var(--card)))'}:{}}>{count||'·'}</button></td>
             })}
           </tr>)}</tbody>
         </table>

@@ -1,5 +1,6 @@
 'use client'
 
+import { Severity } from '@/components/Risk'
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -75,7 +76,7 @@ export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecide
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={current.status} />
               <span className="rounded-md border border-border bg-secondary/50 px-2.5 py-1 text-[11px] text-muted-foreground">{reasonLabels[current.reason_code] || current.reason_code}</span>
-              {current.severity ? <span className="rounded-md bg-secondary px-2.5 py-1 text-[11px] font-medium">{current.severity}</span> : <span className="rounded-md bg-secondary px-2.5 py-1 text-[11px] text-[#dfc77c]">Severity не назначен</span>}
+              {current.severity ? <Severity level={current.severity} /> : <span className="rounded-md bg-secondary px-2.5 py-1 text-[11px] text-[#dfc77c]">Severity не назначен</span>}
             </div>
             {current.reason_code === 'MISSING_CVSS' && <div className="rounded-md border border-[#dfc77c]/30 bg-[#dfc77c]/[.06] p-3 text-xs leading-5 text-[#dfc77c]">Автоматический severity-фильтр не применялся. Одобрение означает ручное решение опубликовать запись без официального CVSS.</div>}
             <div className="grid gap-3 text-xs sm:grid-cols-2">

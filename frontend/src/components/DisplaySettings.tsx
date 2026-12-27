@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Columns3 } from 'lucide-react'
 import { useWorkspace } from '@/components/Workspace'
-import { titles, widths, baseLayout, colorKey, tagStyle, type Column } from '@/lib/workspace'
+import { titles, widths, baseLayout, colorKey, chipStyle, tagStyle, type Column } from '@/lib/workspace'
 
 export function Columns() {
   const {prefs:{layout},change}=useWorkspace()
@@ -31,12 +31,18 @@ export function Columns() {
 }
 
 export function TagColors(){
-  const {prefs:{colors},change}=useWorkspace()
+  const {prefs,change}=useWorkspace()
+  const {colors}=prefs
   const [name,setName]=useState('')
   const [hex,setHex]=useState('#85dab1')
   const key=colorKey(name)
   return <section className="panel space-y-3 p-5 text-sm">
     <h2 className="font-semibold">Цвета тегов</h2>
+    <p className="text-xs text-muted-foreground">Выберите тег или введите своё название. Крестик рядом с сохранённым цветом возвращает исходный вид.</p>
+    <div className="flex flex-wrap gap-2">{['Exchange','OWA','SMTP','IMAP','POP3','Postfix','Zimbra'].map(tag=>
+      <button key={tag} type="button" className="tag-choice rounded-md bg-primary/10 px-2 py-1 text-xs text-primary"
+        style={chipStyle(prefs,tag)} aria-pressed={key===colorKey(tag)}
+        onClick={()=>{setName(tag);setHex(colors[colorKey(tag)]??'#85dab1')}}>#{tag}</button>)}</div>
     <form className="flex flex-wrap items-center gap-3" onSubmit={e=>{e.preventDefault();if(key)change({colors:{...colors,[key]:hex}})}}>
       <input aria-label="Название тега" placeholder="Exchange, OWA или SMTP" className="rounded border bg-background p-2" maxLength={120} value={name} onChange={e=>setName(e.target.value)}/>
       <input aria-label="Цвет тега" type="color" value={hex} onChange={e=>setHex(e.target.value)} />

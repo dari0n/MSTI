@@ -47,12 +47,14 @@ export const widgets = {
 export type Widget = keyof typeof widgets
 export type Shortcut = keyof typeof shortcuts
 export type Preferences = {
+  style:keyof typeof styles; riskStyle:keyof typeof riskStyles; autoTags:boolean
   colors:Record<string,string>;layout:Layout;notify:boolean
   theme: 'dark'|'light'|'system'; resume:boolean; compact:boolean; size:number
   motion:boolean; keys:boolean; wide:boolean; panel:boolean; summaries:boolean
   bindings:Record<Shortcut,string>; order:Widget[]; hidden:Widget[]
 }
 export const defaults: Preferences = {
+  style:"mint",riskStyle:"soft",autoTags:true,
   layout:baseLayout,colors:{},notify:true,
   theme:'dark', resume:true, compact:false, size:50, motion:true, keys:true, wide:false, panel:true, summaries:true,
   bindings:{search:'Slash',next:'KeyJ',previous:'KeyK',open:'KeyO',check:'KeyX',copy:'KeyC',refresh:'KeyR',top:'KeyT'},
@@ -62,8 +64,10 @@ export function readPreferences(raw:string|null):Preferences {
   try {
     const data=JSON.parse(raw||'{}')
     const out={...defaults,layout:normalizeLayout(data.layout),colors:safeColors(data.colors)}
-    for(const key of ['notify','resume','compact','motion','keys','wide','panel','summaries'] as const)
+    for(const key of ['autoTags','notify','resume','compact','motion','keys','wide','panel','summaries'] as const)
       if(typeof data[key]==='boolean') out[key]=data[key]
+    if(typeof data.style==='string' && Object.hasOwn(styles,data.style)) out.style=data.style
+    if(typeof data.riskStyle==='string' && Object.hasOwn(riskStyles,data.riskStyle)) out.riskStyle=data.riskStyle
     if(['dark','light','system'].includes(data.theme)) out.theme=data.theme
     if([25,50,100].includes(data.size)) out.size=data.size
     if(Array.isArray(data.order)) out.order=[...new Set<Widget>([...data.order,...defaults.order])].filter(k=>defaults.order.includes(k))
@@ -85,4 +89,39 @@ export function restoreUrl(url:string, routes:string[]) {
     parsed.searchParams.forEach((v,k)=>{if(allowed.includes(k)) params.append(k,v)})
     return parsed.pathname+(params.size?'?'+params:'')
   } catch { return '/' }
+}
+
+export const styles = {
+  mint: 'Мята',
+  ocean: 'Океан',
+  iris: 'Ирис',
+  copper: 'Медь',
+}
+export const riskStyles = {soft:'Мягкая заливка',solid:'Контрастный',minimal:'Точка и текст'}
+export const riskLabels = {
+  critical:'Критический', high:'Высокий', medium:'Средний', low:'Низкий', zero:'Нулевой', none:'Нет CVSS',
+}
+export function riskBand(n: number | null): keyof typeof riskLabels {
+  if (n === null || !Number.isFinite(n) || n < 0 || n > 10) return 'none'
+  return n >= 9 ? 'critical' : n >= 7 ? 'high' : n >= 4 ? 'medium' : n > 0 ? 'low' : 'zero'
+}
+
+const fixedHues = new Map(Object.entries({
+  exchange:211, owa:276, smtp:167, imap:37, pop3:335, outlook:189, postfix:25, zimbra:311, exim:232, dovecot:90,
+}))
+export function tagHue(label:string) {
+  const key=colorKey(label)
+  let hash=0
+  for (const c of key) hash=(Math.imul(hash,31)+c.codePointAt(0)!)>>>0
+  return fixedHues.get(key) ?? (Math.imul(hash,2654435761)>>>0)%360
+}
+export function chipStyle(prefs: Pick<Preferences,'colors'|'autoTags'>, label:string) {
+  const custom=tagStyle(prefs.colors,label)
+  if (custom || !prefs.autoTags) return custom
+  const hue=tagHue(label)
+  return {
+    backgroundColor:`hsl(${hue} var(--chip-bg))`,
+    color:`hsl(${hue} var(--chip-text))`,
+    boxShadow:`inset 0 0 0 1px hsl(${hue} 62% 55% / .24)`,
+  }
 }

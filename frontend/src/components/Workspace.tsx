@@ -42,6 +42,9 @@ function Session({children,storage}:{children:ReactNode;storage:string}) {
     function apply() {
       const light=prefs.theme==='light'||(prefs.theme==='system'&&system.matches)
       root.dataset.theme=light?'light':'dark'
+      root.dataset.skin=prefs.style
+      root.dataset.riskStyle=prefs.riskStyle
+      root.classList.toggle('dark',!light)
       root.dataset.motion=prefs.motion?'on':'off'
       root.dataset.wide=String(prefs.wide)
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content',light?'#f4f6f8':'#0d1014')

@@ -1,5 +1,6 @@
 'use client'
 
+import { Appearance } from '@/components/Appearance'
 import { TagColors } from '@/components/DisplaySettings'
 import { useWorkspace } from '@/components/Workspace'
 import { defaults, shortcuts, type Shortcut } from '@/lib/workspace'
@@ -34,6 +35,8 @@ export default function PersonalSettings(){
         <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={prefs[k]} onChange={e=>change({[k]:e.target.checked})} />{toggles[k]}</label>)}</div>
       <p className="text-xs leading-5 text-muted-foreground">При возвращении новые записи видны сверху. К последней выбранной можно перейти по кнопке. Отключение запоминания удалит сохранённую позицию и запрос.</p>
     </section>
+    <Appearance />
+    <TagColors />
     <section className="panel space-y-4 p-5 text-sm">
       <h2 className="font-semibold">Горячие клавиши</h2>
       <p className="text-xs text-muted-foreground">По физическим клавишам, включая русскую раскладку. При вводе текста сочетания ленты отключены. Ctrl / ⌘ + K открывает быстрый поиск, Esc закрывает карточку.</p>
@@ -48,7 +51,6 @@ export default function PersonalSettings(){
         </label>)}</div>
       <button className="text-primary" onClick={()=>change({bindings:defaults.bindings})}>Вернуть стандартные клавиши</button>
     </section>
-    <TagColors />
     {user?.permissions.includes('settings:read') && <SettingsPage />}
   </div>
 }

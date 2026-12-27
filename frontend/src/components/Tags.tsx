@@ -1,7 +1,7 @@
 'use client'
 
 import { useWorkspace } from '@/components/Workspace'
-import { tagStyle } from '@/lib/workspace'
+import { chipStyle } from '@/lib/workspace'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { Tags } from 'lucide-react'
@@ -18,7 +18,7 @@ const chip = 'inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 
 
 function TagLink({ filter, label, count }: { filter: Filter; label: string; count?: number }) {
   const { view, search, tags } = filter
-  const style=tagStyle(useWorkspace().prefs.colors,label)
+  const style=chipStyle(useWorkspace().prefs,label)
   const rest = tags.filter(t => t.toLowerCase() !== label.toLowerCase())
   const active = rest.length < tags.length
   const name = <span className="break-all">#{label}</span>

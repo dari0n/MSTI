@@ -1,5 +1,6 @@
 'use client'
 
+import { Severity } from '@/components/Risk'
 import { useEffect, useState, type FormEvent } from 'react'
 import { PostTemplate } from '@/components/PostTemplate'
 import { LoaderCircle } from 'lucide-react'
@@ -80,7 +81,7 @@ export function ChatFormDialog({ chat, open, onOpenChange, onSaved }: Props) {
       <div className="min-w-0"><Label htmlFor="chat-title" className="field-label">Название</Label><Input id="chat-title" required maxLength={255} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Security Operations" className="h-11 bg-card" /></div>
       <div className="min-w-0"><Label htmlFor="chat-description" className="field-label">Описание</Label><Textarea id="chat-description" maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Назначение чата и владелец" className="bg-card" /></div>
       {chat && <>
-        <fieldset className="min-w-0"><legend className="field-label">Уровни критичности</legend><div className="flex min-w-0 flex-wrap gap-2">{severities.map((item) => <label key={item} className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-[11px] font-medium transition-colors ${severity.includes(item) ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input text-muted-foreground hover:bg-secondary'}`}><input type="checkbox" className="accent-[#8be0aa]" checked={severity.includes(item)} onChange={() => setSeverity((current) => current.includes(item) ? current.filter((value) => value !== item) : [...current, item])} />{item}</label>)}</div>{severity.length === 0 && <p className="mt-2 text-xs text-[#f3a49e]">Выберите хотя бы один уровень.</p>}</fieldset>
+        <fieldset className="min-w-0"><legend className="field-label">Уровни критичности</legend><div className="flex min-w-0 flex-wrap gap-2">{severities.map((item) => <label key={item} className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-[11px] font-medium transition-colors ${severity.includes(item) ? 'border-primary/40 bg-primary/10 text-primary' : 'border-input text-muted-foreground hover:bg-secondary'}`}><input type="checkbox" className="accent-[#8be0aa]" checked={severity.includes(item)} onChange={() => setSeverity((current) => current.includes(item) ? current.filter((value) => value !== item) : [...current, item])} /><Severity level={item} /></label>)}</div>{severity.length === 0 && <p className="mt-2 text-xs text-[#f3a49e]">Выберите хотя бы один уровень.</p>}</fieldset>
         <PostTemplate value={template} change={setTemplate} />
         <CategoryFilterField value={categories} onChange={setCategories} />
         <ProductFilterField value={vendorProducts} onChange={setVendorProducts} />
