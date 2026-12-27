@@ -20,12 +20,29 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
   const range=['0','4','7','9'].find(n=>n===url.get('min')) ?? 'all'
   const raw=url.get('cell') || ''
   const cell=/^\d{4}-\d{2}-\d{2}\/(critical|high|medium|low|zero|none)$/.test(raw) ? raw : ''
-  function change(values:string[], min:string, selected='') {
-    const next=new URLSearchParams({days:String(days)})
-    values.forEach(tag=>next.append('tag',tag))
-    if (min!=='all') next.set('min',min)
-    if (selected) next.set('cell',selected)
-    window.history.replaceState(null,'','/statistics?'+next)
+  function change(patch: {toggleTag?: string; min?: string; cell?: string; reset?: boolean}) {
+    // Next can still be rendering the previous filter when another control fires.
+    const next = new URLSearchParams(window.location.search)
+    const previousCell = next.get('cell')
+    if (!next.has('days')) next.set('days', String(days))
+    next.delete('cell')
+    if (patch.reset) {
+      next.delete('tag')
+      next.delete('min')
+    }
+    if (patch.toggleTag) {
+      const current = parseTags(next.getAll('tag'))
+      const label = patch.toggleTag
+      const updated = current.includes(label) ? current.filter(t => t !== label) : [...current, label]
+      next.delete('tag')
+      parseTags(updated).forEach(tag => next.append('tag', tag))
+    }
+    if (patch.min === 'all') next.delete('min')
+    else if (patch.min) next.set('min', patch.min)
+    if (patch.cell && patch.cell !== previousCell) {
+      next.set('cell', patch.cell)
+    }
+    window.history.replaceState(null, '', '/statistics?' + next)
   }
   const options = useReport<{label:string;count:number}[]>('/vulnerability-tags?q='+encodeURIComponent(query),revision)
   const params = new URLSearchParams({days:String(days),unknown:String(range==='all'),minimum:range==='all'?'0':range})
@@ -39,19 +56,19 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
   return <section className="panel min-w-0 space-y-4 p-5 text-sm">
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="font-semibold">Новые карточки по дням · UTC</h2>
-      <select className={input+' ml-auto'} aria-label="Оценка CVSS" value={range} onChange={e=>{change(tags,e.target.value)}}>
+      <select className={input+' ml-auto'} aria-label="Оценка CVSS" value={range} onChange={e=>{change({min:e.target.value})}}>
         <option value="all">Все оценки и без CVSS</option>
         {['0','4','7','9'].map(n=><option key={n} value={n}>CVSS от {n}</option>)}
       </select>
-      <button onClick={()=>{change([],'all');setQuery('')}} className="text-xs text-primary">Сбросить</button>
+      <button onClick={()=>{change({reset:true});setQuery('')}} className="text-xs text-primary">Сбросить</button>
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <input className={input} aria-label="Найти тег" placeholder="Тег или компонент" value={query} onChange={e=>setQuery(e.target.value)} />
-      {tags.map(tag=><button style={chipStyle(prefs,tag)} key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change(tags.filter(t=>t!==tag),range)}}>#{tag} ×</button>)}
+      {tags.map(tag=><button style={chipStyle(prefs,tag)} key={tag} className="rounded-lg bg-primary/15 p-2 text-primary" onClick={()=>{change({toggleTag:tag})}}>#{tag} ×</button>)}
       {options?.error && <span role="alert">{options.error}</span>}
       {query && options?.data?.length===0 && <span>Тег не найден</span>}
       {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={chipStyle(prefs,t.label)} key={t.label}
-        className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change([...tags,t.label],range);setQuery('')}}>+ {t.label}</button>)}
+        className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change({toggleTag:t.label});setQuery('')}}>+ {t.label}</button>)}
     </div>
     <p className="text-xs text-muted-foreground">Дата первого появления в MSTI. Данные хранятся в кеше до 30 секунд. «Обновить» запрашивает свежие данные. Цвет показывает уровень CVSS, насыщенность — число записей. Учитываются все выбранные теги. Нажмите на число, чтобы увидеть записи.</p>
     {!data ? <p role="status">{result?.error || 'Обновление…'}</p> : <>
@@ -67,7 +84,7 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
             {data.days.map(day=>{
               const id=day+'/'+key, count=counts.get(id)??0
               return <td key={day}><button disabled={!count} aria-label={day+' · '+label+' · '+count}
-                aria-pressed={cell===id} onClick={()=>change(tags,range,cell===id?'':id)}
+                aria-pressed={cell===id} onClick={()=>change({cell:id})}
                 className="heat-cell h-10 w-full min-w-10 rounded-md font-semibold hover:ring-1 aria-pressed:ring-2 aria-pressed:ring-primary disabled:bg-secondary/40 disabled:text-muted-foreground"
                 style={count ? {backgroundColor:'color-mix(in srgb, var(--risk) '+(10+33*Math.sqrt(count/max))+'%, hsl(var(--card)))'}:{}}>{count||'·'}</button></td>
             })}

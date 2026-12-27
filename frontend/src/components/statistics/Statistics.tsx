@@ -18,7 +18,7 @@ export default function Statistics() {
   const params = useSearchParams()
   const days = [7,14,30].find(n=>String(n)===params.get('days')) ?? 14
   function update(key:string, value:string) {
-    const next=new URLSearchParams(params.toString())
+    const next=new URLSearchParams(window.location.search)
     next.set(key,value)
     if (key==='days') next.delete('cell')
     window.history.replaceState(null,'','/statistics?'+next)
