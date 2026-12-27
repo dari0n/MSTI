@@ -17,7 +17,7 @@ SOURCE_TYPES = {
 class SourceBase(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     enabled: bool = True
-    poll_interval_seconds: int = Field(default=3600, ge=300, le=604800)
+    poll_interval_seconds: int = Field(default=300, ge=60, le=604800)
     config: dict = Field(default_factory=dict)
 
 
@@ -37,7 +37,7 @@ class SourceCreate(SourceBase):
 class SourceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     enabled: bool | None = None
-    poll_interval_seconds: int | None = Field(default=None, ge=300, le=604800)
+    poll_interval_seconds: int | None = Field(default=None, ge=60, le=604800)
     config: dict | None = None
 
 

@@ -235,6 +235,23 @@ async def preview_post(
     return await post_options(db, vulnerability_id)
 
 
+@router.post("/vulnerabilities/{vulnerability_id}/telegram/translate")
+async def translate_draft(
+    vulnerability_id: UUID,
+    request: Request,
+    db: DB,
+    _: VulnerabilityRead,
+    context: TelegramWrite,
+    draft: Annotated[str, Body(embed=True, min_length=1, max_length=4000)],
+):
+    from app.services.translation import translate_post
+
+    if not await post_options(db, vulnerability_id):
+        raise AppError(409, "NO_CHANNEL", "Нет доступного канала")
+    translated = await translate_post(draft, settings(request).translation_dir)
+    return {"text": translated, "changed": translated != draft}
+
+
 @router.post("/vulnerabilities/{vulnerability_id}/telegram")
 async def publish_post(
     vulnerability_id: UUID,

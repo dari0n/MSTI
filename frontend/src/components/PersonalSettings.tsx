@@ -8,7 +8,7 @@ import SettingsPage from '@/views/SettingsPage'
 import { useAuth } from '@/hooks/useAuth'
 
 const toggles = {
-  notify:'Уведомлять о новых записях каждую минуту',
+  notify:'Уведомлять о новых записях каждые 15 секунд',
   resume:'Запоминать раздел, фильтры и последнюю карточку',
   panel:'Открывать карточку справа', compact:'Компактные строки ленты',
   summaries:'Показывать описание под номером CVE',wide:'Использовать всю ширину экрана',

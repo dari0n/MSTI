@@ -43,7 +43,7 @@ from app.services.version_ranges import normalize_range, range_identity
 
 DEFAULT_CONFIG = {
     "CISA_KEV": {},
-    "NVD_CVE": {"results_per_page": 20},
+    "NVD_CVE": {"results_per_page": 100},
     "OSV": {"cve_ids": ["CVE-2024-3094"]},
     "CVE_ORG": {"cve_ids": ["CVE-2024-3094"]},
     "GITHUB_ADVISORIES": {
@@ -278,6 +278,12 @@ async def update_source(
     if not changes:
         raise AppError(422, "EMPTY_UPDATE", "Укажите хотя бы одно изменение")
     config_update = changes.pop("config", None)
+    if source.health and (
+        changes.get("poll_interval_seconds", source.poll_interval_seconds)
+        < source.poll_interval_seconds
+        or (changes.get("enabled") and not source.enabled)
+    ):
+        source.health.next_run_at = utcnow()
     for field, value in changes.items():
         setattr(source, field, value)
     if config_update is not None:
@@ -361,8 +367,10 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
         .join(VulnerabilitySource, VulnerabilitySource.vulnerability_id == Vulnerability.id)
         .where(VulnerabilitySource.source_item_id == item.id)
     )
+    promoted = False
     if vulnerability is None and linked_vulnerability is not None and record.cve_id:
         if linked_vulnerability.cve is None:
+            promoted = True
             vulnerability = linked_vulnerability
             vulnerability.normalization_key = record.cve_id
             vulnerability.record_type = "CVE"
@@ -498,7 +506,9 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     if changed:
         from app.services.intelligence_publications import enqueue_vulnerability_notifications
 
-        await enqueue_vulnerability_notifications(db, vulnerability, first_seen=first_seen)
+        await enqueue_vulnerability_notifications(
+            db, vulnerability, first_seen=first_seen or promoted
+        )
     return created, changed and not created
 
 

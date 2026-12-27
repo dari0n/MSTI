@@ -694,3 +694,79 @@ async def test_auto_refresh_skips_unchanged_and_missing_message(app):
             record, [], ["http://test.onion", "javascript:1"], "CRITICAL"
         )
         assert "Onion-ссылка · http://test.onion" in post and "javascript:" not in post
+
+
+async def test_live_cve_first_only(app):
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-33002, "Team", [], mode="LIVE_CVE", severity=["HIGH"], categories=["SMTP"])
+        db.add(chat)
+        await _ingest(db, "CVE-2099-4567", None, [])
+        await _ingest(db, "CVE-2099-4567", 2.3, [], summary="Revised")
+        await _ingest(db, "CVE-2099-4568", 2.3, [])
+        await db.commit()
+        posts = (await db.scalars(select(Publication))).all()
+        assert len(posts) == 2
+        bot = FakeBot()
+        assert (
+            await deliver_publication(db, app.state.settings, posts[0].id, bot=bot)
+        ).status == "SENT"
+        assert ">🔵 " in bot.calls[0]["text"]
+        setting = await db.scalar(
+            select(SystemSetting).where(SystemSetting.key == "telegram.auto_first")
+        )
+        setting.value = False
+        await db.commit()
+        assert (
+            await deliver_publication(db, app.state.settings, posts[1].id, bot=bot)
+        ).status == "BLOCKED"
+        await _ingest(db, "CVE-2099-4569", None, [])
+        assert await db.scalar(select(func.count()).select_from(Publication)) == 2
+
+
+async def test_local_translation(monkeypatch):
+    from app.services import translation as tr
+
+    sample = "CVE-2099-1234\n🔵 Read files.\nFix version 2.0\nhttps://example.invalid\nИсточник"
+    assert await tr.translate_post(sample, "") == sample
+    tokenizer = SimpleNamespace(
+        encode=lambda text, **kw: [text], decode=lambda pieces: "Чтение файлов."
+    )
+    engine = SimpleNamespace(translate_batch=lambda *a, **kw: [SimpleNamespace(hypotheses=[[]])])
+    monkeypatch.setattr(tr, "model", lambda folder: (tokenizer, engine))
+    translated = await tr.translate_post(sample, "fixture")
+    assert (
+        translated
+        == sample.replace("Read files.", "Чтение файлов.") + "\n\nМашинный перевод · EN → RU"
+    )
+    assert await tr.translate_post(translated, "fixture") == translated
+
+
+async def test_live_manual_no_score(app, client, admin_auth, monkeypatch):
+    from app.services import publisher, translation
+
+    bot = FakeBot()
+
+    async def fake_send(self, **kwargs):
+        return await bot.send_message(**kwargs)
+
+    async def fake_translate(text, folder):
+        return text.replace("Test text", "Тест")
+
+    monkeypatch.setattr(publisher.Bot, "send_message", fake_send)
+    monkeypatch.setattr(translation, "translate_post", fake_translate)
+    async with app.state.sessionmaker() as db:
+        record = await _ingest(db, "CVE-2099-4555", None, [])
+        chat = _chat(-33003, "Team", [], mode="LIVE_CVE")
+        db.add(chat)
+        await db.commit()
+        path = f"/api/v1/vulnerabilities/{record.id}/telegram"
+        option = (await client.get(path)).json()[0]
+        assert option["live"] and not option["review"]
+        draft = option["text"].splitlines()[0] + "\n🔵 Test text"
+        result = await client.post(path + "/translate", json={"draft": draft}, headers=admin_auth)
+        assert result.json()["changed"]
+        url = path + f"?chat_id={chat.id}&version={record.version}&review_only=false"
+        body = {"draft": result.json()["text"]}
+        assert (await client.post(url, json=body, headers=admin_auth)).json()["status"] == "SENT"
+        assert (await client.post(url, json=body, headers=admin_auth)).json()["duplicate"]
+        assert len(bot.calls) == 1 and ">🔵 Тест" in bot.calls[0]["text"]

@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.connectors.builtin import CVE_ID_PATTERN
 from app.core.errors import conflict, not_found
 from app.models.base import utcnow
 from app.models.intelligence import (
@@ -138,7 +139,8 @@ def render_vulnerability_alert(
     fields = {
         "heading": f"🚨 {heading} — {identifier}",
         "title": vulnerability.title,
-        "advice": "Проверьте затронутые версии и рекомендации в первоисточниках.",
+        "advice": "Рекомендуем:\n🔵 Сверьте версию продукта с бюллетенем поставщика.\n"
+        "🔵 Проверьте наличие исправлений и временных мер защиты.",
     }
     if products:
         fields["products"] = "Продукты: " + ", ".join(_product_label(item) for item in products[:5])
@@ -161,6 +163,17 @@ def render_vulnerability_alert(
     source_urls = publication_links(source_urls)
     if source_urls:
         fields["sources"] = "Источники:\n" + "\n".join(source_urls[:3])
+    if not template:
+        if fields["title"].strip() in {identifier, vulnerability.canonical_summary}:
+            fields.pop("title")
+        if "summary" in fields:
+            fields["summary"] = fields["summary"].replace(
+                "Описание источника:\n", "Описание источника:\n🔵 ", 1
+            )
+        template = (
+            "{heading}\n\n{title}\n\n{products}\n\n{cvss}\n\n{summary}"
+            "\n\n{versions}\n\n{advice}\n\n{date}\n\n{sources}"
+        )
     return render_template(template, fields)
 
 
@@ -241,6 +254,17 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
         settings = chat.settings
         if _chat_is_blocked(chat):
             continue
+        if settings.publication_mode == "LIVE_CVE":
+            payload = vulnerability_alert_payload(
+                vulnerability,
+                _matching_products(products, []),
+                source_urls,
+                severity,
+                settings.post_template,
+            )
+            payload["live_cve"] = True
+            yield chat, payload, False
+            continue
         if severity is not None and severity not in settings.severity_filter:
             continue
         if not matches_category_filter(categories, settings.category_filter):
@@ -268,6 +292,13 @@ async def enqueue_vulnerability_notifications(
     automatic = first_seen and await auto_first_enabled(db)
     async for chat, payload, requires_review in candidates(db, vulnerability, target):
         pending = None
+        if payload.get("live_cve") and target is None:
+            if (
+                not automatic
+                or not vulnerability.cve
+                or not CVE_ID_PATTERN.fullmatch(vulnerability.cve.cve_id)
+            ):
+                continue
         if not requires_review and not (target or automatic):
             if not chat.settings.edit_updates or not await auto_first_enabled(db):
                 continue
@@ -365,10 +396,14 @@ async def enqueue_vulnerability_notifications(
                 },
             )
             continue
-        if draft and target and actor:
+        if draft is not None and target and actor:
+            if not draft.strip() or len(draft.encode("utf-16-le")) > 8000:
+                raise conflict("POST_SIZE", "Проверьте длину поста (до 4000 символов).")
             if draft.splitlines()[0] != payload["text"].splitlines()[0]:
                 raise conflict("POST_HEADER", "Обновите карточку и сохраните исходный заголовок.")
             payload["text"] = draft
+        if payload.get("live_cve") and target is None and chat.settings.language == "ru":
+            payload["translate_ru"] = True
         payload["automatic_first"] = target is None
         if pending:
             # Coalesce revisions while a post waits through quiet hours or a retry.
@@ -423,6 +458,7 @@ async def post_options(db, vulnerability_id):
             "title": chat.title,
             "telegram_id": str(chat.telegram_chat_id),
             "review": review,
+            "live": bool(payload.get("live_cve")),
             "text": payload["text"],
             "version": record.version,
         }
@@ -456,17 +492,19 @@ async def send_post(
     previous = await db.scalar(select(Publication).where(Publication.delivery_key == key))
     if previous:
         return {"status": previous.status, "duplicate": True}
-    if (
-        review_only
-        and chat.settings.publication_mode == "AUTOMATIC"
-        and record.cve
-        and cvss_severity(record.cve.cvss_score) is not None
+    if review_only and (
+        chat.settings.publication_mode == "LIVE_CVE"
+        or (
+            chat.settings.publication_mode == "AUTOMATIC"
+            and record.cve
+            and cvss_severity(record.cve.cvss_score) is not None
+        )
     ):
         raise conflict("CHAT_CHANGED", "Изменился режим чата. Откройте предпросмотр заново.")
     if scheduled_at:
         if scheduled_at <= utcnow():
             raise conflict("INVALID_TIME", "Выберите время в будущем.")
-        if (
+        if chat.settings.publication_mode != "LIVE_CVE" and (
             chat.settings.publication_mode != "AUTOMATIC"
             or not record.cve
             or cvss_severity(record.cve.cvss_score) is None

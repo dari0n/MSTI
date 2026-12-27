@@ -41,8 +41,11 @@ def format_telegram_post(text: str) -> str:
             "Описание источника",
             "Дата публикации",
             "Источники",
+            "Рекомендуем",
         }:
             lines.append(md_decoration.bold(label + ":") + md_decoration.quote(value))
+        elif line.startswith("🔵 "):
+            lines.append(">" + md_decoration.quote(line))
         else:
             lines.append(md_decoration.quote(line))
     return "\n".join(lines)
@@ -98,11 +101,15 @@ async def deliver_publication(
     chat = publication.chat
     globally_enabled = await publishing_globally_enabled(db)
     blocked_reason = _block_reason(chat, globally_enabled)
+    live = publication.payload.get("live_cve")
+    expected_mode = "LIVE_CVE" if live else "AUTOMATIC"
+    if live and chat.settings.publication_mode != expected_mode:
+        blocked_reason = "Chat mode changed"
     if (
         publication.kind == "VULNERABILITY_ALERT"
         and publication.requested_by_user_id is None
         and publication.payload.get("automatic_first")
-        and (not await auto_first_enabled(db) or chat.settings.publication_mode != "AUTOMATIC")
+        and (not await auto_first_enabled(db) or chat.settings.publication_mode != expected_mode)
     ):
         blocked_reason = "Automatic publishing disabled"
     if publication.kind == ALERT and (
@@ -123,7 +130,7 @@ async def deliver_publication(
         )
         if not current or current.version != publication.payload["revision"]:
             blocked_reason = "Card changed before delivery"
-        elif chat.settings.publication_mode != "AUTOMATIC" or (
+        elif chat.settings.publication_mode != expected_mode or (
             publication.payload.get("edit_id") and not chat.settings.edit_updates
         ):
             blocked_reason = "Channel automation changed"
@@ -179,6 +186,10 @@ async def deliver_publication(
         if active_bot is None:
             active_bot = Bot(token=settings.telegram_bot_token)
         text = publication.payload["text"]
+        if publication.payload.get("translate_ru"):
+            from app.services.translation import translate_post
+
+            text = await translate_post(text, settings.translation_dir)
         options = {}
         if ".onion" in text.lower():
             options["disable_web_page_preview"] = True

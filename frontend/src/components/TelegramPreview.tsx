@@ -1,14 +1,28 @@
 import { boldLength } from '@/lib/telegram'
 
-export function TelegramPreview({text,title='MSTI',time}:{text:string;title?:string;time?:string}) {
-  return <div className="mt-2 max-h-80 overflow-auto rounded-xl bg-gradient-to-br from-emerald-200 to-sky-200 p-3 dark:from-slate-800 dark:to-cyan-950">
-    <article className="max-w-md rounded-2xl rounded-bl-sm bg-white px-4 py-3 text-[13px] leading-5 text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100">
-      <header className="mb-1 truncate font-semibold text-sky-700 dark:text-sky-300">{title}</header>
-      <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text.split('\n').map((line,i)=>{
+function body(line:string) {
+  return line.split(/(https?:\/\/[^\s]+)/gi).map((part,i)=>
+    i%2 ? <span key={i} className="tg-link">{part}</span> : part)
+}
+
+export function TelegramPreview({text,title='MSTI',time,wall='night'}:{
+  text:string;title?:string;time?:string;wall?:string
+}) {
+  const blocks:string[][]=[]
+  for(const line of text.split('\n')){
+    const previous=blocks.at(-1)
+    if(line.startsWith('🔵 ') && previous?.[0].startsWith('🔵 ')) previous.push(line)
+    else blocks.push([line])
+  }
+  return <div className="tg-wall" data-wall={wall}>
+    <article className="tg-message">
+      <header className="mb-1 font-semibold">{title}</header>
+      {blocks.map(([line,...rest],i)=>{
+        if(i && line.startsWith('🔵 ')) return <blockquote key={i}>{body([line,...rest].join('\n'))}</blockquote>
         const end=boldLength(line,i)
-        return <span key={i}>{i>0&&'\n'}<strong>{line.slice(0,end)}</strong>{line.slice(end)}</span>
-      })}</div>
-      <footer className="mt-1 text-right text-[11px] text-slate-500 dark:text-slate-400">{time||'Предпросмотр'} · MarkdownV2</footer>
+        return <div key={i}>{line?<><strong>{line.slice(0,end)}</strong>{body(line.slice(end))}</>:<div className="h-3"/>}</div>
+      })}
+      <footer className="mt-1 text-right text-xs opacity-70">{time||'Предпросмотр'} · MarkdownV2</footer>
     </article>
   </div>
 }

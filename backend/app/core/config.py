@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     publisher_batch_size: int = Field(default=50, ge=1, le=200)
     publisher_max_attempts: int = Field(default=5, ge=1, le=20)
     cors_origins: str = ""
+    translation_dir: str = ""
     tor_proxy: str = Field(default="", repr=False)
 
     @field_validator("tor_proxy")

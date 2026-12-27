@@ -213,3 +213,39 @@ test('official source can opt into Tor without submitting an API key',async({pag
   const request=await saved
   expect(request.postDataJSON().config).toEqual({results_per_page:20,use_tor:true})
 })
+
+test('responsive live composer edits a local translation and sends once',async({page})=>{
+  const card={id:'13072cab-b262-49e9-aae9-e73d05e02693',cve_id:'CVE-2099-4567',title:'Mail',version:1,sources:['NVD_CVE'],affected_products:[],categories:[],snapshots_count:1}
+  const sent=[]
+  await page.route('**/api/v1/**',route=>{
+    const req=route.request(), path=new URL(req.url()).pathname
+    const reply=json=>route.fulfill({json})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','telegram:write']},csrf_token:'test'})
+    if(path.endsWith('/vulnerabilities'))return reply({items:[card],total:1,limit:50,offset:0})
+    if(path.endsWith(card.id))return reply(card)
+    if(path.endsWith('/telegram/translate'))return reply({text:card.cve_id+'\n🔵 Перевод',changed:true})
+    if(path.endsWith('/telegram')){
+      if(req.method()==='POST'){sent.push(req.postDataJSON());return reply({status:'SENT'})}
+      return reply([{id:'1',telegram_id:'-1',title:'Team',version:1,live:true,review:false,text:card.cve_id+'\n🔵 Test'}])
+    }
+    return reply([])
+  })
+  await page.goto(base+'/vulnerabilities')
+  for(const width of [1920,1280,768,390,320]){
+    await page.setViewportSize({width,height:850})
+    const box=page.getByLabel('Выбрать '+card.cve_id,{exact:true})
+    await expect(box).toBeVisible()
+    expect((await box.boundingBox()).width).toBeGreaterThanOrEqual(20)
+    expect(await page.locator('.feed-list').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await page.getByRole('button',{name:card.cve_id,exact:true}).click()
+  await page.getByText('К посту Telegram',{exact:false}).click()
+  await page.getByRole('button',{name:'Перевести на русский',exact:true}).last().click()
+  await expect(page.locator('.tg-message blockquote')).toContainText('Перевод')
+  await page.getByText('Изменить пост',{exact:true}).click()
+  await page.locator('#post-editor textarea').fill('🔵 Исправлено')
+  await expect(page.locator('.tg-message blockquote')).toContainText('Исправлено')
+  await page.getByRole('button',{name:'Отправить пост',exact:true}).click()
+  await expect(page.getByText('Пост отправлен',{exact:true})).toBeVisible()
+  expect(sent).toEqual([{draft:card.cve_id+'\n🔵 Исправлено'}])
+})

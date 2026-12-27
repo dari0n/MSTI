@@ -48,7 +48,7 @@ export function AutoPosts() {
         <span className={'block h-5 w-5 rounded-full bg-background transition-transform ' + (enabled ? 'translate-x-5' : '')} />
       </span>
     </button>
-    <p className="text-xs leading-5 text-muted-foreground">Только при первом появлении записи. Посты уйдут в разрешённые автоматические чаты по их фильтрам. Без оценки CVSS требуется согласование.</p>
+    <p className="text-xs leading-5 text-muted-foreground">Только при первом появлении записи. В режиме «Все новые CVE» пост уходит сразу, даже без CVSS. Для остальных чатов действуют их фильтры и правила согласования.</p>
     {settings?.values['telegram.quiet_hours']?.enabled&&<p className="text-xs">Тихие часы · {settings.values['telegram.quiet_hours'].start}–{settings.values['telegram.quiet_hours'].end} · {settings.values['system.timezone']}</p>}
     {stopped && <p className="text-xs">Отправка остановлена в настройках Telegram.</p>}
     {missing && <p className="text-xs">Сначала подключите токен Telegram-бота.</p>}
@@ -56,7 +56,7 @@ export function AutoPosts() {
   </section>
 }
 
-type Destination = { id: string; title: string; telegram_id: string; review: boolean; text: string; version: number }
+type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; text: string; version: number }
 const statuses: Record<string,string> = {
   SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
   BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
@@ -66,6 +66,8 @@ const statuses: Record<string,string> = {
 export function TelegramPost({ id, version }: { id: string; version: number }) {
   const allowed = useAuth().user?.permissions.includes('telegram:write')
   const [options, setOptions] = useState<Destination[]>()
+  const [wall,setWall]=useState('night')
+  const [original,setOriginal]=useState<string>()
   const [when,setWhen]=useState('')
   const [draft,setDraft] = useState<string>()
   const [selected, setSelected] = useState('')
@@ -87,6 +89,21 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     return () => { live = false }
   }, [allowed, path, version, attempt])
   if (!allowed) return null
+  const heading=chat?.text.split('\n')[0] ?? ''
+  const body=draft ?? chat?.text.split('\n').slice(1).join('\n') ?? ''
+  const post=heading+'\n'+body
+  async function translate(){
+    setBusy(true)
+    setError('')
+    try {
+      const result=await api.post<{changed:boolean;text:string}>(path+'/translate',{draft:post})
+      if(result.changed) {
+        setOriginal(body)
+        setDraft(result.text.split('\n').slice(1).join('\n'))
+      } else setError('Текст оставлен без изменений. Проверьте наличие английского текста и локальной модели EN → RU.')
+    } catch(e){setError(errorMessage(e))}
+    finally{setBusy(false)}
+  }
   async function send() {
     if (!chat) return
     setBusy(true)
@@ -100,7 +117,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
-  return <section className="space-y-3 border-t pt-4 text-sm">
+  return <section id="post-editor" className="min-w-0 space-y-3 border-t pt-4 text-sm">
     <h3 className="flex items-center gap-2 font-semibold"><Send size={15} />Пост в Telegram</h3>
     {!options && !error && <p role="status">Подготовка поста…</p>}
     {(!options?.length && (options || error)) && <Button variant="outline" onClick={() => {
@@ -108,24 +125,36 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       setOptions(undefined)
       setAttempt(n => n + 1)
     }}>Обновить список чатов</Button>}
-    {options?.length === 0 && <p>Нет подходящих чатов. Проверьте глобальную отправку, разрешения чатов и фильтры.</p>}
+    {options?.length === 0 && <p>Нет подходящих чатов. Проверьте разрешение на отправку и режим в разделе «Чаты». Для всех карточек выберите «Все новые CVE».</p>}
     {!!options?.length && <select disabled={busy} aria-label="Чат Telegram" className="w-full rounded-md border bg-card p-2"
-      value={selected} onChange={e => { setSelected(e.target.value); setWhen(''); setDraft(undefined); setStatus(''); setError('') }}>
+      value={selected} onChange={e => { setSelected(e.target.value); setOriginal(undefined); setWhen(''); setDraft(undefined); setStatus(''); setError('') }}>
       <option value="">Выберите чат Telegram</option>
       {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
     </select>}
     {chat && <>
-      <details>
-        <summary className="cursor-pointer text-xs text-primary">Предпросмотр · MarkdownV2</summary>
-        <TelegramPreview title={chat.title} text={draft===undefined?chat.text:chat.text.split('\n')[0]+'\n'+draft} time={when.replace('T',' ')}/>
-        {!chat.review && <div className="mt-3 space-y-2">
-          <label className="text-xs" htmlFor="post-draft">Изменить только этот пост</label>
-          <textarea id="post-draft" rows={8} disabled={busy||!!status} className="w-full rounded border bg-card p-3 text-xs" maxLength={3999-chat.text.split('\n')[0].length}
-            value={draft ?? chat.text.split('\n').slice(1).join('\n')} onChange={e=>setDraft(e.target.value)} />
-          <button type="button" className="text-xs text-primary" disabled={busy||!!status} onClick={()=>setDraft(undefined)}>Вернуть шаблон</button>
-        </div>}
-        {chat.review && <p className="mt-2 text-xs">Для согласования используется сохранённый текст заявки.</p>}
-      </details>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-muted-foreground">{chat.live?'Все новые CVE · напрямую':chat.review?'С подтверждением':'Прямая отправка'}</span>
+        <select aria-label="Обои Telegram" className="rounded-lg border bg-card px-3" value={wall} onChange={e=>setWall(e.target.value)}>
+          <option value="night">Ночь</option><option value="mint">Мята</option><option value="paper">Бумага</option>
+        </select>
+      </div>
+      <TelegramPreview title={chat.title} text={post} wall={wall} time={when.replace('T',' ')}/>
+      {!chat.review ? <>
+        <div className="flex flex-wrap items-center gap-2">
+          {original===undefined?<Button variant="outline" disabled={busy||!!status} onClick={translate}>Перевести на русский</Button>
+          :<Button variant="outline" disabled={busy||!!status} onClick={()=>{setDraft(original);setOriginal(undefined)}}>До перевода</Button>}
+          <span className="ml-auto text-muted-foreground">{post.length} / 4000</span>
+        </div>
+        <details>
+          <summary className="cursor-pointer font-medium text-primary">Изменить пост</summary>
+          <textarea aria-label="Изменить только этот пост" rows={8} disabled={busy||!!status} className="mt-2 w-full rounded-lg border bg-card p-3 text-base" maxLength={3999-heading.length}
+            value={body} onChange={e=>setDraft(e.target.value)} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Начните строку с «🔵 » для цитаты</span>
+            <Button variant="ghost" disabled={busy||!!status} onClick={()=>{setDraft(undefined);setOriginal(undefined)}}>Вернуть шаблон</Button>
+          </div>
+        </details>
+      </>:<p>Канал требует согласования. Для прямой отправки смените режим в настройках канала.</p>}
       {!chat.review&&<details className="text-xs">
         <summary className="cursor-pointer text-primary">Отложить публикацию{when?' · '+when.replace('T',' '):''}</summary>
         <label className="mt-2 block">Время устройства · {Intl.DateTimeFormat().resolvedOptions().timeZone}
@@ -133,7 +162,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
         <button disabled={busy||!!status} className="mt-2 text-primary" onClick={()=>setWhen('')}>Очистить дату</button>
         <p className="mt-2 text-muted-foreground">Тихие часы могут сдвинуть отправку. Если карточка изменится, пост будет заблокирован.</p>
       </details>}
-      <Button className="w-full" disabled={busy || !!status} onClick={send}>
+      <Button className="w-full" disabled={busy || !!status || post.length>4000} onClick={send}>
         {busy ? 'Обработка…' : chat.review ? 'На модерацию' : when ? 'Запланировать' : 'Отправить пост'}
       </Button>
     </>}

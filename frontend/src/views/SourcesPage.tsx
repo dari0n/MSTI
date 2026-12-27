@@ -40,7 +40,7 @@ export default function SourcesPage() {
   const [type, setType] = useState<keyof typeof descriptions>('CISA_KEV')
   const [useTor,setUseTor]=useState(false)
   const [name, setName] = useState('')
-  const [interval, setInterval] = useState('3600')
+  const [interval, setInterval] = useState('300')
   const [limit, setLimit] = useState('20')
   const [maxPages, setMaxPages] = useState('3')
   const [lookbackDays, setLookbackDays] = useState('7')
@@ -67,7 +67,7 @@ export default function SourcesPage() {
 
   function openCreate() {
     setUseTor(false)
-    setEditing(null); setType('CISA_KEV'); setName(''); setInterval('3600'); setApiKey(''); setGithubToken('')
+    setEditing(null); setType('CISA_KEV'); setName(''); setInterval('300'); setApiKey(''); setGithubToken('')
     setCveIds('CVE-2024-3094'); setFeedUrl(DEFAULT_FEED_URL); setAllowedHosts('security.access.redhat.com'); setMaxEntries('50'); setDialog(true)
   }
   function openEdit(source: IntelligenceSource) {
@@ -135,7 +135,7 @@ export default function SourcesPage() {
         {useTor&&customFeed&&<p role="alert" className="text-xs">Для Tor выберите встроенную ленту Red Hat RHSA.</p>}
         {useTor&&unconfigured&&<p role="alert" className="text-xs">На сервере не настроен прокси Tor. См. «Инструкция → Источники».</p>}
       </div>
-      <div><Label htmlFor="source-interval" className="field-label">Интервал сбора, секунды</Label><Input id="source-interval" type="number" required min={300} max={604800} value={interval} onChange={(event) => setInterval(event.target.value)} className="h-11" /></div>
+      <div><Label htmlFor="source-interval" className="field-label">Интервал сбора, секунды</Label><Input id="source-interval" type="number" required min={60} max={604800} value={interval} onChange={(event) => setInterval(event.target.value)} className="h-11" /></div>
       {(type === 'NVD_CVE' || type === 'GITHUB_ADVISORIES') && <div><Label htmlFor="source-limit" className="field-label">Записей на страницу</Label><Input id="source-limit" type="number" min={1} max={100} value={limit} onChange={(event) => setLimit(event.target.value)} className="h-11" /></div>}
       {type === 'NVD_CVE' && !useTor && <div><Label htmlFor="source-api-key" className="field-label">NVD API key (необязательно)</Label><Input id="source-api-key" type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? 'Оставьте пустым, чтобы сохранить текущий' : 'Хранится только в зашифрованном виде'} className="h-11" /></div>}
       {(type === 'OSV' || type === 'CVE_ORG' || type === 'RED_HAT_CVE') && <div><Label htmlFor="source-cves" className="field-label">CVE ID через запятую</Label><Input id="source-cves" required value={cveIds} onChange={(event) => setCveIds(event.target.value)} className="mono h-11" /><p className="mt-1 text-[11px] text-muted-foreground">До 50 идентификаторов за синхронизацию.{type === 'CVE_ORG' ? ' Используется публичный single-record API, не массовая выгрузка.' : ''}</p></div>}

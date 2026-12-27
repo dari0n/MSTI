@@ -2192,7 +2192,7 @@ components:
             enabled: {type: boolean}
             notify_on_status_change: {type: boolean}
         weekly_digest: {$ref: '#/components/schemas/WeeklySchedule'}
-        publication_mode: {type: string, enum: [AUTOMATIC, APPROVAL_REQUIRED]}
+        publication_mode: {type: string, enum: [AUTOMATIC, APPROVAL_REQUIRED, LIVE_CVE]}
         publication_frequency_seconds: {type: integer, minimum: 0}
     TelegramChat:
       type: object
@@ -2269,7 +2269,7 @@ components:
         name: {type: string, minLength: 1, maxLength: 150}
         type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES, RSS_ATOM, RED_HAT_CVE]}
         enabled: {type: boolean, default: true}
-        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800, default: 3600}
+        poll_interval_seconds: {type: integer, minimum: 60, maximum: 604800, default: 300}
         config:
           type: object
           additionalProperties: true
@@ -2279,7 +2279,7 @@ components:
       properties:
         name: {type: string, minLength: 1, maxLength: 150}
         enabled: {type: boolean}
-        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}
+        poll_interval_seconds: {type: integer, minimum: 60, maximum: 604800}
         config:
           type: object
           additionalProperties: true
@@ -2293,7 +2293,7 @@ components:
         type: {type: string, enum: [CISA_KEV, NVD_CVE, OSV, CVE_ORG, GITHUB_ADVISORIES, RSS_ATOM, RED_HAT_CVE]}
         base_url: {type: string, format: uri}
         enabled: {type: boolean}
-        poll_interval_seconds: {type: integer, minimum: 300, maximum: 604800}
+        poll_interval_seconds: {type: integer, minimum: 60, maximum: 604800}
         config:
           type: object
           additionalProperties: true

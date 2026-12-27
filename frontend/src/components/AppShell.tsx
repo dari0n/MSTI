@@ -99,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     </aside>
     <div className="min-w-0 flex-1">
       <header className="border-b">
-        <div className="mx-auto flex max-w-[1500px] items-center gap-3 px-4 py-5 lg:px-8">
+        <div className="mx-auto flex max-w-[1920px] min-w-0 items-center gap-3 px-4 py-5 lg:px-8">
           <Sheet open={menu} onOpenChange={setMenu}>
             <SheetTrigger aria-label="Открыть меню" className="table-button shrink-0 md:hidden"><Menu size={20} /></SheetTrigger>
             <SheetContent side="left" className="gap-0" aria-describedby={undefined}>
@@ -115,7 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {allowed && path !== '/help' && <Link className="table-button shrink-0" href={'/help#' + (active.to.slice(1) || 'overview')} aria-label="Помощь по разделу" title="Помощь по разделу"><BookOpen size={19} /></Link>}
         </div>
       </header>
-      <main id="main" className="mx-auto max-w-[1500px] p-4 lg:p-8">
+      <main id="main" className="mx-auto max-w-[1920px] min-w-0 p-3 md:p-4 xl:p-6">
         {allowed ? children : <p className="panel p-5">Проверьте права доступа. <Link className="text-primary" href="/help">Открыть инструкцию</Link></p>}
       </main>
     </div>

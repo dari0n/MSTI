@@ -18,7 +18,7 @@ export function NewRecords({since,view,query,tags,blocked,show}:{since:string;vi
       } catch { /* Retry without interrupting reading. */ }
       finally {checking=false}
     }
-    const timer=setInterval(check,60000)
+    const timer=setInterval(check,15000)
     document.addEventListener('visibilitychange',check)
     return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',check)}
   },[since,view,query,tags])

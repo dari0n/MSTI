@@ -64,7 +64,7 @@ export interface ChatSettings {
   asset_relevance: string[]
   exploit_intelligence: Record<string, boolean>
   weekly_digest: Record<string, unknown>
-  publication_mode: 'AUTOMATIC' | 'APPROVAL_REQUIRED'
+  publication_mode: 'AUTOMATIC' | 'APPROVAL_REQUIRED' | 'LIVE_CVE'
   publication_frequency_seconds: number
 }
 

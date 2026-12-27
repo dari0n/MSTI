@@ -16,6 +16,7 @@ import { BulkBar, copyIds } from '@/components/BulkBar'
 import { readFeed, type Reading } from '@/lib/feedState'
 import { Lifecycle } from '@/components/Lifecycle'
 import { Translation } from '@/components/Translation'
+import { useAuth } from '@/hooks/useAuth'
 import { TelegramPost } from '@/components/TelegramPosts'
 import { TagFilter, TagEditor, TagList } from '@/components/Tags'
 import { Timeline } from '@/components/Timeline'
@@ -49,6 +50,7 @@ function formatVersionRange(range: VersionRange) {
 const noTags: string[] = []
 
 export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', tags = noTags }: { initialQuery?: string; view?: FeedView; tags?: string[] }) {
+  const {user}=useAuth()
   const [feed, setFeed] = useState<Feed>({ items: [], total: 0, limit: 50, offset: 0 })
   const [searchMode, setSearchMode] = useState(parseSearch(initialQuery).mode)
   const [query, setQuery] = useState(parseSearch(initialQuery).value)
@@ -232,12 +234,12 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       <button onClick={newest} disabled={loading||saving||!!selected.length} className="ml-auto rounded-md border px-3 py-2 hover:bg-accent disabled:opacity-40">{feed.offset?'К новым записям':'Обновить ленту'}</button>
     </div>
     {!!selected.length&&<BulkBar key={selected.join(',')} items={feed.items.filter(i=>selected.includes(i.id))} busy={saving||loading} lock={setSaving} clear={()=>setSelected([])} reload={()=>load(feed.offset)} />}
-    <section className={'panel overflow-hidden '+(prefs.compact?'feed-compact':'')}>
+    <section className={'feed-list panel overflow-hidden '+(prefs.compact?'feed-compact':'')}>
       <div className="flex items-center justify-between border-b border-border px-5 py-4"><div><h2 data-tour="feed" className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 text-xs text-muted-foreground">Откройте запись, чтобы увидеть версии и ссылки на источники</p></div><Bug className="h-4 w-4 text-muted-foreground" /></div>
-      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search || tags.length ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{tags.length ? 'Снимите один или несколько тегов.' : search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '', tags)) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="table-fixed text-left text-xs" style={{width:columns.reduce((n,k)=>n+layout.widths[k],44)}}>
-        <colgroup><col style={{width:44}}/>{columns.map(k=><col key={k} style={{width:layout.widths[k]}}/>)}</colgroup><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th className="py-3 pl-4"><input type="checkbox" aria-label="Выбрать страницу" disabled={loading||saving}
+      {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search || tags.length ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{tags.length ? 'Снимите один или несколько тегов.' : search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '', tags)) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="table-fixed text-left text-xs" style={{minWidth:'100%',width:columns.reduce((n,k)=>n+layout.widths[k],56)}}>
+        <colgroup><col style={{width:56}}/>{columns.map(k=><col key={k} style={{width:layout.widths[k]}}/>)}</colgroup><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th><label className="select-hit"><input type="checkbox" aria-label="Выбрать страницу" disabled={loading||saving}
         checked={selected.length===feed.items.length} ref={node=>{if(node)node.indeterminate=selected.length>0&&selected.length<feed.items.length}}
-        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /></th>{columns.map(k=><th key={k} className="px-3 py-3 font-medium">{titles[k]}</th>)}</tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const cells={entry:<><div className="flex flex-wrap items-center gap-2">
+        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /><span>Выбрать страницу</span></label></th>{columns.map(k=><th key={k} className="px-3 py-3 font-medium">{titles[k]}</th>)}</tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const cells={entry:<><div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-pressed={item.favorite} disabled={saving || loading || !!selected.length}
           aria-label={`${item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'} ${item.cve_id || item.advisory_id}`}
           title={item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'}
@@ -260,9 +262,9 @@ published:<>{formatDate(item.published_at)}</>,
 seen:<>{formatDate(item.first_seen_at)}</>,
 open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></>}; return <tr id={'entry-'+item.id} key={item.id} aria-current={item.id===active?'true':undefined}
         className={active===item.id?'marked-entry':selected.includes(item.id)?'bg-secondary':'hover:bg-secondary/30'}>
-        <td className="pl-4"><input type="checkbox" aria-label={'Выбрать '+(item.cve_id||item.advisory_id)}
-          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></td>{columns.map(k=><td key={k} className="px-3 py-4 [overflow-wrap:anywhere]">{cells[k]}</td>)}</tr>})}</tbody></table></div>}
-      {feed.total > feed.limit && <div className="flex items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading || saving || !!selected.length} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading || saving || !!selected.length} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
+        <td><label className="select-hit"><input type="checkbox" aria-label={'Выбрать '+(item.cve_id||item.advisory_id)}
+          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></label></td>{columns.map(k=><td data-col={k} data-label={titles[k]} key={k} className="px-3 py-4 [overflow-wrap:anywhere]">{cells[k]}</td>)}</tr>})}</tbody></table></div>}
+      {feed.total > feed.limit && <div className="flex flex-wrap gap-2 items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading || saving || !!selected.length} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading || saving || !!selected.length} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
     </section>
     {detailLoading && <div className="fixed bottom-5 right-5 rounded-md border border-border bg-card p-3 shadow-lg"><LoaderCircle className="h-5 w-5 animate-spin text-primary" /></div>}
     <Dialog modal={!prefs.panel||!desktop} open={Boolean(detail)} onOpenChange={open=>{
@@ -270,7 +272,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
     }}>
       <DialogContent data-feed-card="" key={detail?.id} className={'max-h-[90dvh] overflow-y-auto sm:max-w-3xl '+(prefs.panel?'feed-panel':'')}
         onInteractOutside={event=>{if(prefs.panel&&desktop&&(event.target as HTMLElement).closest('table'))event.preventDefault()}}>
-        {detail && <><DialogHeader className="pr-8"><DialogTitle className="mono text-primary">{detail.cve_id || detail.advisory_id}</DialogTitle><DialogDescription>{detail.title}</DialogDescription></DialogHeader>
+        {detail && <><DialogHeader className="pr-8"><DialogTitle className="mono text-primary">{detail.cve_id || detail.advisory_id}</DialogTitle><DialogDescription>{detail.title}</DialogDescription>{user?.permissions.includes('telegram:write') && <button className="w-fit rounded-lg bg-primary/10 px-4 py-2 text-sm font-medium text-primary" onClick={()=>{setTab('card');requestAnimationFrame(()=>document.getElementById('post-editor')?.scrollIntoView({block:'start'}))}}>К посту Telegram ↓</button>}</DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={current<=0||detailLoading} onClick={()=>move(-1)}>← Предыдущая</Button>
           <Button size="sm" variant="outline" disabled={current<0||current>=feed.items.length-1||detailLoading} onClick={()=>move(1)}>Следующая →</Button>

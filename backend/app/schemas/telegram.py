@@ -78,7 +78,7 @@ class ChatSettingsIn(BaseModel):
     @field_validator("publication_mode")
     @classmethod
     def validate_mode(cls, value: str) -> str:
-        if value not in {"AUTOMATIC", "APPROVAL_REQUIRED"}:
+        if value not in {"AUTOMATIC", "APPROVAL_REQUIRED", "LIVE_CVE"}:
             raise ValueError("unsupported publication_mode")
         return value
 

@@ -1,4 +1,4 @@
-const labels = new Set(['Продукты','Затронутые версии','Официальный CVSS','Описание источника','Дата публикации','Источники'])
+const labels = new Set(['Продукты','Затронутые версии','Официальный CVSS','Описание источника','Дата публикации','Источники','Рекомендуем'])
 
 export function boldLength(line:string,index:number){
   const colon=line.indexOf(':')

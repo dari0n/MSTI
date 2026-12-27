@@ -159,3 +159,20 @@ def test_feed_id_fallbacks():
     assert c.feed_entry_id({}, "notice", "").startswith("feed:")
     with pytest.raises(c.ConnectorError):
         c.RSSAtomConnector().parse("<html></html>")
+
+
+async def test_nvd_fixed_window():
+    queries = []
+
+    def respond(request):
+        queries.append(request.url.params)
+        return httpx.Response(
+            200, json={"totalResults": 2, "vulnerabilities": [{"cve": {"id": CVE}}]}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        first = await c.NVDConnector().fetch(client, {}, {})
+        second = await c.NVDConnector().fetch(client, {}, first.checkpoint)
+        assert [q["startIndex"] for q in queries] == ["0", "1"]
+        assert queries[0]["lastModEndDate"] == queries[1]["lastModEndDate"]
+        assert set(second.checkpoint) == {"window_start"}

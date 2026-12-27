@@ -203,16 +203,23 @@ class NVDConnector:
     endpoint = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
     async def fetch(self, client, config, checkpoint):
-        limit = config_int(config, "results_per_page", 20, 1, 100)
+        limit = config_int(config, "results_per_page", 100, 1, 100)
         headers = {"apiKey": config["api_key"]} if config.get("api_key") else None
         now = datetime.now(timezone.utc)
+        # Paginate a frozen window. Overlap successive windows for delayed indexing.
+        cursor = checkpoint.get("next_cursor") or 0
+        start = checkpoint.get("window_start") or (now - timedelta(hours=1)).isoformat(
+            timespec="milliseconds"
+        ).replace("+00:00", "Z")
+        end = checkpoint.get("window_end") or now.isoformat(timespec="milliseconds").replace(
+            "+00:00", "Z"
+        )
         query = urlencode(
             {
                 "resultsPerPage": limit,
-                "lastModStartDate": (now - timedelta(days=7))
-                .isoformat(timespec="milliseconds")
-                .replace("+00:00", "Z"),
-                "lastModEndDate": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "startIndex": cursor,
+                "lastModStartDate": start,
+                "lastModEndDate": end,
             }
         )
         payload, status, response_headers = await fetch_json(
@@ -221,8 +228,18 @@ class NVDConnector:
         values = payload.get("vulnerabilities")
         if not isinstance(values, list):
             raise ConnectorError("NVD response has no vulnerabilities list", status)
+        offset = int(cursor) + len(values)
+        if offset < int(payload.get("totalResults", offset)):
+            if not values:
+                raise ConnectorError("Empty NVD page before end of window", status)
+            state = {"window_start": start, "window_end": end, "next_cursor": offset}
+        else:
+            watermark = parse_datetime(end) - timedelta(minutes=5)
+            state = {
+                "window_start": watermark.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            }
         return FetchResult(
-            [self.normalize(value["cve"]) for value in values], status, response_headers
+            [self.normalize(value["cve"]) for value in values], status, response_headers, state
         )
 
     def normalize(self, cve):

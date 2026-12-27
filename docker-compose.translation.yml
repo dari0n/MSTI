@@ -1,0 +1,13 @@
+x-translation: &translation
+  build:
+    context: ./backend
+    args:
+      INSTALL_TARGET: ".[translation]"
+  environment:
+    MAILSEC_TRANSLATION_DIR: /opt/msti/en-ru
+  volumes:
+    - "${MSTI_EN_RU_DIR:?Set MSTI_EN_RU_DIR to the local model directory}:/opt/msti/en-ru:ro"
+
+services:
+  backend: *translation
+  publisher: *translation
