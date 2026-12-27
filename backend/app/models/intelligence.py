@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -69,7 +70,10 @@ class SourceFetchHistory(Base, UUIDPrimaryKeyMixin):
 
 class SourceItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "source_items"
-    __table_args__ = (UniqueConstraint("source_id", "external_id", name="source_external_id"),)
+    __table_args__ = (
+        UniqueConstraint("source_id", "external_id", name="source_external_id"),
+        Index("ix_source_items_url", "canonical_url", postgresql_using="hash"),
+    )
 
     source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sources.id"), index=True)
     external_id: Mapped[str] = mapped_column(String(255))
@@ -99,6 +103,9 @@ class Vulnerability(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     cve: Mapped["CVERecord | None"] = relationship(
         back_populates="vulnerability", cascade="all, delete-orphan", uselist=False, lazy="selectin"
     )
+
+
+Index("ix_vulnerabilities_feed", Vulnerability.first_seen_at.desc(), Vulnerability.id)
 
 
 class CVERecord(Base, UUIDPrimaryKeyMixin, TimestampMixin):

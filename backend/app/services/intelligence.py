@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+from collections import defaultdict
 from datetime import timedelta
 from time import monotonic
 from uuid import UUID
@@ -704,16 +705,15 @@ async def list_vulnerabilities(
     filters = []
     for key in {tag_service.normalize(t).casefold() for t in tags or []}:
         filters.append(
-            select(VulnerabilityTag.vulnerability_id)
-            .where(
-                VulnerabilityTag.key == key, VulnerabilityTag.vulnerability_id == Vulnerability.id
+            Vulnerability.id.in_(
+                select(VulnerabilityTag.vulnerability_id).where(VulnerabilityTag.key == key)
             )
-            .exists()
         )
-    if view == "favorites":
-        filters.append(seen.is_not(None))
-    elif view == "changed":
-        filters.append(seen < Vulnerability.version)
+    if view in {"favorites", "changed"}:
+        favorites = select(Favorite.vulnerability_id).where(Favorite.user_id == user_id)
+        filters.append(Vulnerability.id.in_(favorites))
+        if view == "changed":
+            filters.append(seen < Vulnerability.version)
     if query:
         term = query.strip()
         filters.append(
@@ -721,13 +721,15 @@ async def list_vulnerabilities(
                 Vulnerability.title.icontains(term, autoescape=True),
                 Vulnerability.normalization_key.icontains(term, autoescape=True),
                 Vulnerability.canonical_summary.icontains(term, autoescape=True),
-                CVERecord.cve_id.icontains(term, autoescape=True),
+                Vulnerability.id.in_(
+                    select(CVERecord.vulnerability_id).where(
+                        CVERecord.cve_id.icontains(term, autoescape=True)
+                    )
+                ),
             )
         )
     now = utcnow()
-    count = (
-        select(func.count()).select_from(Vulnerability).outerjoin(Vulnerability.cve).where(*filters)
-    )
+    count = select(func.count()).select_from(Vulnerability).where(*filters)
     first = Vulnerability.first_seen_at
     if count_only:
         return {"count": await db.scalar(count.where(first > since, first <= now))}
@@ -736,9 +738,7 @@ async def list_vulnerabilities(
     count = count.where(first <= cutoff)
     position = None
     if anchor:
-        point = await db.scalar(
-            select(first).outerjoin(Vulnerability.cve).where(*filters, Vulnerability.id == anchor)
-        )
+        point = await db.scalar(select(first).where(*filters, Vulnerability.id == anchor))
         if point is not None:
             position = await db.scalar(
                 count.where(or_(first > point, (first == point) & (Vulnerability.id < anchor)))
@@ -751,7 +751,6 @@ async def list_vulnerabilities(
         offset = max(0, (total - 1) // limit * limit)
     statement = (
         select(Vulnerability, seen)
-        .outerjoin(Vulnerability.cve)
         .where(*filters)
         .order_by(first.desc(), Vulnerability.id)
         .offset(offset)
@@ -759,11 +758,13 @@ async def list_vulnerabilities(
     )
     result = await db.execute(statement)
     vulnerabilities = result.unique().all()
-    duplicates = await possible_duplicates(db, [v.id for v, _ in vulnerabilities])
-    by_id = await tag_service.tags_for(db, [v.id for v, _ in vulnerabilities])
+    ids = [v.id for v, _ in vulnerabilities]
+    duplicates = await possible_duplicates(db, ids)
+    by_id = await tag_service.tags_for(db, ids)
+    citations = await citations_for(db, ids)
     output = []
     for vulnerability, prior in vulnerabilities:
-        item = await vulnerability_to_out(db, vulnerability)
+        item = vulnerability_to_out(vulnerability, citations[vulnerability.id])
         item.update(
             version=vulnerability.version,
             possible_duplicates=duplicates.get(vulnerability.id, []),
@@ -783,38 +784,44 @@ async def list_vulnerabilities(
     }
 
 
-async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -> dict:
-    cve = vulnerability.cve
-    citations = (
-        await db.execute(
-            select(Source.type, SourceItem.canonical_url, SourceItem.source_published_at)
-            .join(SourceItem, SourceItem.source_id == Source.id)
-            .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
-            .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
+async def citations_for(db: AsyncSession, ids: list[UUID]):
+    grouped = defaultdict(list)
+    if ids:
+        rows = await db.execute(
+            select(
+                VulnerabilitySource.vulnerability_id,
+                Source.type,
+                SourceItem.canonical_url,
+                SourceItem.source_published_at,
+                SourceItem.source_modified_at,
+            )
+            .select_from(VulnerabilitySource)
+            .join(SourceItem, SourceItem.id == VulnerabilitySource.source_item_id)
+            .join(Source, Source.id == SourceItem.source_id)
+            .where(VulnerabilitySource.vulnerability_id.in_(ids))
             .order_by(
                 SourceItem.source_published_at.asc().nulls_last(),
                 Source.type,
                 SourceItem.canonical_url,
             )
         )
-    ).all()
-    source_types = [kind for kind, _, _ in citations]
+        for vid, kind, url, published, modified in rows:
+            grouped[vid].append((kind, url, published, modified))
+    return grouped
+
+
+def vulnerability_to_out(vulnerability: Vulnerability, citations: list) -> dict:
+    cve = vulnerability.cve
+    source_types = [kind for kind, _, _, _ in citations]
     links = {}
-    for kind, url, date in citations:
+    for kind, url, date, _ in citations:
         if link := reference(url, kind):
             links.setdefault((kind, url), dict(**link, published_at=date))
     published_at = cve.published_at if cve else None
     modified_at = cve.last_modified_at if cve else None
     if cve is None:
-        dates = await db.execute(
-            select(
-                func.min(SourceItem.source_published_at),
-                func.max(SourceItem.source_modified_at),
-            )
-            .join(VulnerabilitySource, VulnerabilitySource.source_item_id == SourceItem.id)
-            .where(VulnerabilitySource.vulnerability_id == vulnerability.id)
-        )
-        published_at, modified_at = dates.one()
+        published_at = next((date for _, _, date, _ in citations if date is not None), None)
+        modified_at = max((date for _, _, _, date in citations if date is not None), default=None)
     return {
         "id": vulnerability.id,
         "record_type": vulnerability.record_type,
@@ -841,7 +848,8 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
     vulnerability = await db.get(Vulnerability, vulnerability_id)
     if vulnerability is None:
         raise not_found("Vulnerability")
-    output = await vulnerability_to_out(db, vulnerability)
+    citations = await citations_for(db, [vulnerability_id])
+    output = vulnerability_to_out(vulnerability, citations[vulnerability_id])
     output["version"] = vulnerability.version
     output["tags"] = (await tag_service.tags_for(db, [vulnerability.id])).get(vulnerability.id, [])
     products = await db.execute(
