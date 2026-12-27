@@ -68,3 +68,7 @@ ignore = ["S101"]
 python_version = "3.12"
 strict = false
 ignore_missing_imports = true
+
+[tool.coverage.run]
+# Async SQLAlchemy switches greenlets while awaiting driver I/O.
+concurrency = ["thread", "greenlet"]
