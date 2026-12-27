@@ -54,3 +54,20 @@ test('optimistic concurrency header and JSON result', async t => {
   assert.deepEqual(await api.patch('/sources/1', {}, {'If-Match': '2'}), {version: 3})
   assert.equal(fetch.mock.calls[0].arguments[1].headers.get('if-match'), '2')
 })
+
+test('successful HTML fallback does not masquerade as an empty API object', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<html>proxy</html>', {status:200}))
+  await assert.rejects(api.get('/sources'), {code:'INVALID_RESPONSE'})
+})
+
+test('validation errors expose field and message without echoing the submitted input', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    detail:[{loc:['body','name'],msg:'Required',input:'private'}]
+  },{status:422}))
+  await assert.rejects(api.post('/sources',{}),{message:'name — Required'})
+})
+
+test('a null error body produces an API error',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>Response.json(null,{status:500}))
+  await assert.rejects(api.get('/sources'),{status:500,code:'HTTP_ERROR'})
+})

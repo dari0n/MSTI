@@ -1,7 +1,7 @@
 'use client'
 
 import { Severity } from '@/components/Risk'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useRef, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { History, Pencil, Plus, Power, Search, Send, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -31,7 +31,9 @@ export default function ChatsPage() {
   const [action, setAction] = useState<Action>(null)
   const [testing, setTesting] = useState<string | null>(null)
 
+  const latest = useRef(0)
   const load = useCallback(async (append = false, cursor: string | null = null) => {
+    const seq = ++latest.current
     setLoading(true); setError('')
     try {
       const params = new URLSearchParams({ limit: '50', include_total: 'true' })
@@ -39,9 +41,10 @@ export default function ChatsPage() {
       if (status) params.set('status', status)
       if (cursor) params.set('cursor', cursor)
       const data = await api.get<Page<Chat>>(`/telegram/chats?${params}`)
+      if (seq !== latest.current) return
       setChats((current) => append ? [...current, ...data.items] : data.items)
       setTotal(data.total || 0); setNextCursor(data.next_cursor)
-    } catch (err) { setError(errorMessage(err)) } finally { setLoading(false) }
+    } catch (err) { if (seq === latest.current) setError(errorMessage(err)) } finally { if (seq === latest.current) setLoading(false) }
   }, [search, status])
   useEffect(() => { void load() }, [load])
 

@@ -91,12 +91,12 @@ async def list_moderation_items(
     if status is not None:
         filters.append(ModerationItem.status == status)
     if query_text and query_text.strip():
-        pattern = f"%{query_text.strip()}%"
+        term = query_text.strip()
         filters.append(
             or_(
-                ModerationItem.subject.ilike(pattern),
-                ModerationItem.title.ilike(pattern),
-                TelegramChat.title.ilike(pattern),
+                ModerationItem.subject.icontains(term, autoescape=True),
+                ModerationItem.title.icontains(term, autoescape=True),
+                TelegramChat.title.icontains(term, autoescape=True),
             )
         )
     query = (

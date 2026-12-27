@@ -55,7 +55,7 @@ async def list_users(
 ) -> UserListResponse:
     filters = []
     if query_text and query_text.strip():
-        filters.append(User.email.ilike(f"%{query_text.strip()}%"))
+        filters.append(User.email.icontains(query_text.strip(), autoescape=True))
     result = await db.execute(
         _user_query().where(*filters).order_by(User.created_at, User.id).limit(limit).offset(offset)
     )

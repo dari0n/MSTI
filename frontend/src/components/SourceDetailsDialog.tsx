@@ -1,7 +1,7 @@
 'use client'
 
 import { SourceLinks } from '@/components/SourceLinks'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useRef, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, FileJson, History, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -55,24 +55,29 @@ export function SourceDetailsDialog({ source, onClose }: { source: IntelligenceS
   const [detail, setDetail] = useState<SourceItemDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
 
+  const latest = useRef(0)
   const loadItems = useCallback(async () => {
-    setLoading(true); setError('')
+    const seq = ++latest.current
+    setDetailLoading(false); setLoading(true); setError('')
     try {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(itemsOffset) })
       if (query) params.set('q', query)
-      setItems(await api.get<OffsetPage<SourceItem>>(`/sources/${source.id}/items?${params}`))
-    } catch (err) { setError(errorMessage(err)) }
-    finally { setLoading(false) }
+      const data = await api.get<OffsetPage<SourceItem>>(`/sources/${source.id}/items?${params}`)
+      if (seq === latest.current) setItems(data)
+    } catch (err) { if (seq === latest.current) setError(errorMessage(err)) }
+    finally { if (seq === latest.current) setLoading(false) }
   }, [itemsOffset, query, source.id])
 
   const loadHistory = useCallback(async () => {
-    setLoading(true); setError('')
+    const seq = ++latest.current
+    setDetailLoading(false); setLoading(true); setError('')
     try {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(historyOffset) })
       if (status) params.set('status', status)
-      setHistory(await api.get<OffsetPage<SourceFetch>>(`/sources/${source.id}/history?${params}`))
-    } catch (err) { setError(errorMessage(err)) }
-    finally { setLoading(false) }
+      const data = await api.get<OffsetPage<SourceFetch>>(`/sources/${source.id}/history?${params}`)
+      if (seq === latest.current) setHistory(data)
+    } catch (err) { if (seq === latest.current) setError(errorMessage(err)) }
+    finally { if (seq === latest.current) setLoading(false) }
   }, [historyOffset, source.id, status])
 
   useEffect(() => { if (tab === 'items') void loadItems() }, [loadItems, tab])
@@ -87,10 +92,14 @@ export function SourceDetailsDialog({ source, onClose }: { source: IntelligenceS
   }
 
   async function openDetail(item: SourceItem) {
+    const seq = ++latest.current
     setDetailLoading(true); setError('')
-    try { setDetail(await api.get<SourceItemDetail>(`/sources/${source.id}/items/${item.id}`)) }
-    catch (err) { setError(errorMessage(err)) }
-    finally { setDetailLoading(false) }
+    try {
+      const data = await api.get<SourceItemDetail>(`/sources/${source.id}/items/${item.id}`)
+      if (seq === latest.current) setDetail(data)
+    }
+    catch (err) { if (seq === latest.current) setError(errorMessage(err)) }
+    finally { if (seq === latest.current) setDetailLoading(false) }
   }
 
   const refresh = () => { if (tab === 'items') void loadItems(); else void loadHistory() }

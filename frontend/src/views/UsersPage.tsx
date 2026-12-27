@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useRef, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck, UserRoundCog, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { ReasonDialog } from '@/components/ReasonDialog'
@@ -25,13 +25,16 @@ export default function UsersPage() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState<{ user: ManagedUser; role: 'ADMIN' | 'READ_ONLY' } | null>(null)
 
+  const latest = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++latest.current
     setLoading(true); setError('')
     try {
       const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
       if (query) params.set('q', query)
-      setResult(await api.get<UserListResponse>(`/users?${params}`))
-    } catch (err) { setError(errorMessage(err)) } finally { setLoading(false) }
+      const data = await api.get<UserListResponse>(`/users?${params}`)
+      if (seq === latest.current) setResult(data)
+    } catch (err) { if (seq === latest.current) setError(errorMessage(err)) } finally { if (seq === latest.current) setLoading(false) }
   }, [offset, query])
   useEffect(() => { void load() }, [load])
 

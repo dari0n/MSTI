@@ -28,14 +28,22 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     headers,
     credentials: 'same-origin',
   })
-  if (response.status === 204) return undefined as T
-  const data = await response.json().catch(() => ({}))
+  if (response.ok && (method === 'HEAD' || response.status === 204 || response.status === 205)) return undefined as T
+  const data = await response.json().catch(() => {
+    if (response.ok) throw new ApiError(response.status,'INVALID_RESPONSE','Сервер вернул некорректный ответ. Обновите страницу.')
+    return null
+  })
   if (!response.ok) {
     const credentialErrors = ['/auth/login', '/auth/register', '/auth/mfa/verify', '/auth/mfa/confirm', '/auth/mfa/reset']
     if (response.status === 401 && !credentialErrors.includes(path)) {
       window.dispatchEvent(new Event('mailsec:unauthorized'))
     }
-    throw new ApiError(response.status, data.code || 'HTTP_ERROR', data.detail || data.message || 'Ошибка запроса')
+    const detail = data?.detail ?? data?.message
+    const message = Array.isArray(detail) ? detail.slice(0, 3).map(issue => {
+      const field = Array.isArray(issue?.loc) ? issue.loc.slice(1).join('.') : ''
+      return typeof issue?.msg === 'string' ? [field,issue.msg].filter(Boolean).join(' — ') : ''
+    }).filter(Boolean).join(' · ') : typeof detail === 'string' ? detail : ''
+    throw new ApiError(response.status, data?.code || 'HTTP_ERROR', message || 'Ошибка запроса')
   }
   return data as T
 }

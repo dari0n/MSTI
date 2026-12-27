@@ -1,7 +1,7 @@
 'use client'
 
 import { Severity } from '@/components/Risk'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useRef, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ClipboardCheck, Eye, RefreshCw, Search, ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,15 +30,18 @@ export default function ModerationPage() {
   const [selected, setSelected] = useState<ModerationItem | null>(null)
   const canDecide = Boolean(user?.permissions.includes('moderation:approve'))
 
+  const latest = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++latest.current
     setLoading(true); setError('')
     try {
       const params = new URLSearchParams({ limit: '200' })
       if (status) params.set('status', status)
       if (search) params.set('q', search)
       const data = await api.get<Page<ModerationItem>>(`/moderation?${params}`)
+      if (seq !== latest.current) return
       setItems(data.items); setTotal(data.total || 0)
-    } catch (err) { setError(errorMessage(err)) } finally { setLoading(false) }
+    } catch (err) { if (seq === latest.current) setError(errorMessage(err)) } finally { if (seq === latest.current) setLoading(false) }
   }, [search, status])
 
   useEffect(() => { void load() }, [load])

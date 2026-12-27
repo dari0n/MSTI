@@ -27,7 +27,7 @@ async def list_audit(
     result = await db.execute(
         select(AuditLog)
         .where(*filters)
-        .order_by(AuditLog.created_at.desc())
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .limit(limit)
         .offset(offset)
     )

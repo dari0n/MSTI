@@ -24,6 +24,8 @@ test('collection windows and recovery after a failed request', async ({ page }) 
       user: { email: 'test@example.org', roles: ['ADMIN'], permissions: ['dashboard:read', 'source:read', 'vulnerability:read'] },
       csrf_token: 'test-only',
     } })
+    if (url.pathname.endsWith('/dashboard/summary')) return route.fulfill({json:{publications_sent:123}})
+    if (fail && url.pathname.endsWith('/publications')) return route.fulfill({status:503,json:{detail:'Ошибка истории'}})
     if (url.pathname.endsWith('/analytics/collection')) {
       if (fail) return route.fulfill({status: 503, json: { detail: 'Нет связи' }})
       return route.fulfill({json: {
@@ -46,6 +48,8 @@ test('collection windows and recovery after a failed request', async ({ page }) 
   await page.getByRole('button', {name:'Обновить', exact:true}).click()
   await expect(panel.getByRole('alert')).toHaveText('Нет связи')
   await expect(page.getByText('Последние публикации')).toBeVisible()
+  await expect(page.getByText('Публикации · Ошибка истории')).toBeVisible()
+  await expect(page.getByRole('region',{name:'Ключевые показатели'})).toContainText('123')
   fail = false
   await page.getByRole('button', {name:'Обновить', exact:true}).click()
   await expect(panel).toContainText('CVE 720 ')

@@ -122,7 +122,7 @@ def source_to_out(settings: Settings, source: Source) -> SourceOut:
 async def get_source(db: AsyncSession, source_id: UUID) -> Source:
     source = await db.get(Source, source_id)
     if source is None:
-        raise not_found("Source not found")
+        raise not_found("Source")
     return source
 
 
@@ -180,12 +180,12 @@ async def list_source_items(
     source = await get_source(db, source_id)
     filters = [SourceItem.source_id == source.id]
     if query and query.strip():
-        pattern = f"%{query.strip()}%"
+        term = query.strip()
         filters.append(
             or_(
-                SourceItem.external_id.ilike(pattern),
-                SourceItem.canonical_url.ilike(pattern),
-                SourceItem.content_text.ilike(pattern),
+                SourceItem.external_id.icontains(term, autoescape=True),
+                SourceItem.canonical_url.icontains(term, autoescape=True),
+                SourceItem.content_text.icontains(term, autoescape=True),
             )
         )
     total = await db.scalar(select(func.count()).select_from(SourceItem).where(*filters))
@@ -208,7 +208,7 @@ async def get_source_item(db: AsyncSession, source_id: UUID, item_id: UUID) -> d
         )
     )
     if item is None:
-        raise not_found("Source item not found")
+        raise not_found("Source item")
     return {
         **source_item_to_out(item),
         "content_text": item.content_text,
@@ -271,7 +271,9 @@ async def update_source(
     db: AsyncSession, settings: Settings, source_id: UUID, payload: SourceUpdate, actor_id: UUID
 ) -> Source:
     source = await get_source(db, source_id)
-    changes = payload.model_dump(exclude_unset=True)
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if not changes:
+        raise AppError(422, "EMPTY_UPDATE", "Укажите хотя бы одно изменение")
     config_update = changes.pop("config", None)
     for field, value in changes.items():
         setattr(source, field, value)
@@ -512,7 +514,7 @@ async def sync_source(
         source.health = SourceHealth()
     source.health.last_started_at = started
     source.health.status = "RUNNING"
-    await db.commit()
+    config_snapshot = source.config_ciphertext
     history = SourceFetchHistory(source_id=source.id, status="RUNNING", started_at=started)
     db.add(history)
     await db.commit()
@@ -541,11 +543,19 @@ async def sync_source(
             records = fetch_result.records
             http_status = fetch_result.status
             headers = fetch_result.headers
+            received = len(records)
+            # Ignore a response from the old feed if its configuration changed in flight.
+            current_config = await db.scalar(
+                select(Source.config_ciphertext).where(Source.id == source_id).with_for_update()
+            )
+            if current_config != config_snapshot:
+                raise ConnectorError(
+                    "Настройки источника изменились во время загрузки. Повторите сбор."
+                )
             for record in records:
                 was_created, was_updated = await ingest_record(db, source, record)
                 created += int(was_created)
                 updated += int(was_updated)
-            received = len(records)
             source.health.status = "HEALTHY"
             source.health.consecutive_failures = 0
             source.health.last_success_at = utcnow()
@@ -566,8 +576,20 @@ async def sync_source(
             history.status = "SUCCEEDED"
         except Exception as exc:
             await db.rollback()
-            source = await get_source(db, source_id)
+            created = updated = 0
+            if isinstance(exc, ConnectorError) and exc.status is not None:
+                http_status = exc.status
             history = await db.get(SourceFetchHistory, history_id)
+            if history is None:
+                return SyncResult(
+                    source_id=source_id,
+                    status="FAILED",
+                    items_received=received,
+                    items_created=0,
+                    items_updated=0,
+                    error="Источник удалён во время загрузки",
+                )
+            source = await get_source(db, source_id)
             error = (
                 str(exc)[:1000]
                 if isinstance(exc, ConnectorError)
@@ -693,13 +715,13 @@ async def list_vulnerabilities(
     elif view == "changed":
         filters.append(seen < Vulnerability.version)
     if query:
-        pattern = f"%{query.strip()}%"
+        term = query.strip()
         filters.append(
             or_(
-                Vulnerability.title.ilike(pattern),
-                Vulnerability.normalization_key.ilike(pattern),
-                Vulnerability.canonical_summary.ilike(pattern),
-                CVERecord.cve_id.ilike(pattern),
+                Vulnerability.title.icontains(term, autoescape=True),
+                Vulnerability.normalization_key.icontains(term, autoescape=True),
+                Vulnerability.canonical_summary.icontains(term, autoescape=True),
+                CVERecord.cve_id.icontains(term, autoescape=True),
             )
         )
     now = utcnow()
@@ -818,7 +840,7 @@ async def vulnerability_to_out(db: AsyncSession, vulnerability: Vulnerability) -
 async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
     vulnerability = await db.get(Vulnerability, vulnerability_id)
     if vulnerability is None:
-        raise not_found("Vulnerability not found")
+        raise not_found("Vulnerability")
     output = await vulnerability_to_out(db, vulnerability)
     output["version"] = vulnerability.version
     output["tags"] = (await tag_service.tags_for(db, [vulnerability.id])).get(vulnerability.id, [])

@@ -128,11 +128,11 @@ async def list_chats(
 ) -> Page[TelegramChatOut]:
     filters = [TelegramChat.removed_at.is_(None)]
     if query_text:
-        pattern = f"%{query_text.strip()}%"
+        term = query_text.strip()
         filters.append(
             or_(
-                TelegramChat.title.ilike(pattern),
-                cast(TelegramChat.telegram_chat_id, String).ilike(pattern),
+                TelegramChat.title.icontains(term, autoescape=True),
+                cast(TelegramChat.telegram_chat_id, String).icontains(term, autoescape=True),
             )
         )
     if status == "ENABLED":
@@ -179,7 +179,7 @@ def _apply_settings(settings: TelegramChatSettings, payload: ChatSettingsIn) -> 
     if "daily_at" in payload.model_fields_set:
         settings.daily_at = payload.daily_at
     if "signal_alerts" in payload.model_fields_set:
-        settings.signal_alerts=payload.signal_alerts
+        settings.signal_alerts = payload.signal_alerts
     if "edit_updates" in payload.model_fields_set:
         settings.edit_updates = payload.edit_updates
     if "post_template" in payload.model_fields_set:
