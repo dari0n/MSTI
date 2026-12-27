@@ -709,16 +709,22 @@ def feed_search(term: str, dialect: str):
             )
         )
     term = term.removeprefix("literal:") if term != "literal:" else term
-    return or_(
-        Vulnerability.title.icontains(term, autoescape=True),
-        Vulnerability.normalization_key.icontains(term, autoescape=True),
-        Vulnerability.canonical_summary.icontains(term, autoescape=True),
-        Vulnerability.id.in_(
-            select(CVERecord.vulnerability_id).where(
-                CVERecord.cve_id.icontains(term, autoescape=True)
-            )
-        ),
+
+    def contains(column):
+        if dialect == "sqlite":
+            return func.instr(func.lower(column), func.lower(term)) > 0
+        return column.icontains(term, autoescape=True)
+
+    fields = or_(
+        contains(Vulnerability.title),
+        contains(Vulnerability.normalization_key),
+        contains(Vulnerability.canonical_summary),
     )
+    aliases = select(CVERecord.vulnerability_id).where(contains(CVERecord.cve_id))
+    # Keep the CVE lookup outside the OR so both relations can use their GIN indexes.
+    # IN has set semantics even if the same ID matches both branches.
+    candidates = select(Vulnerability.id).where(fields).union_all(aliases)
+    return Vulnerability.id.in_(candidates)
 
 
 async def list_vulnerabilities(

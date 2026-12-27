@@ -31,10 +31,10 @@ async def test_postgresql_schema_is_available():
 
 
 @pytest.mark.integration
-async def test_postgresql_word_index():
+async def test_postgresql_search_indexes():
     from sqlalchemy import insert, select
 
-    from app.models.intelligence import Vulnerability
+    from app.models.intelligence import CVERecord, Vulnerability
     from app.services.intelligence import feed_search
 
     url = os.environ.get("MAILSEC_TEST_DATABASE_URL")
@@ -50,6 +50,12 @@ async def test_postgresql_word_index():
                 )
             )
             await conn.execute(
+                text(
+                    "CREATE TEMP TABLE cve_records "
+                    "(LIKE public.cve_records INCLUDING ALL) ON COMMIT DROP"
+                )
+            )
+            await conn.execute(
                 insert(Vulnerability).values(
                     title="Mail gateway",
                     canonical_summary="service patch",
@@ -62,13 +68,27 @@ async def test_postgresql_word_index():
 
             assert await conn.scalar(query("patch MAIL")) == "Mail gateway"
             assert await conn.scalar(query("mail pat")) is None
-            await conn.execute(text("SET LOCAL enable_seqscan=off"))
-            sql = str(
-                query("patch mail").compile(
-                    dialect=conn.dialect, compile_kwargs={"literal_binds": True}
-                )
+            vid = await conn.scalar(select(Vulnerability.id))
+            await conn.execute(
+                insert(CVERecord).values(vulnerability_id=vid, cve_id="CVE-2099-1111")
             )
-            plan = await conn.execute(text("EXPLAIN " + sql))
-            assert "Bitmap Index Scan" in " ".join(plan.scalars())
+
+            def fragment(term):
+                return select(Vulnerability.title).where(feed_search(term, "postgresql"))
+
+            for term in ["2099-111", "GATE", "patch", "ampl"]:
+                assert (await conn.execute(fragment(term))).scalars().all() == ["Mail gateway"]
+            for term in ["%", "_", "2099-222"]:
+                assert await conn.scalar(fragment(term)) is None
+
+            # On one row a sequential scan is cheaper. Check index eligibility only.
+            await conn.execute(text("SET LOCAL enable_seqscan=off"))
+            for statement, minimum in [(query("patch mail"), 1), (fragment("gateway"), 4)]:
+                sql = str(
+                    statement.compile(dialect=conn.dialect, compile_kwargs={"literal_binds": True})
+                )
+                plan = await conn.execute(text("EXPLAIN " + sql))
+                explanation = " ".join(plan.scalars())
+                assert explanation.count("Bitmap Index Scan") >= minimum, explanation
     finally:
         await engine.dispose()

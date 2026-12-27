@@ -121,6 +121,7 @@ Vulnerability.__table__.append_constraint(
         literal_column(
             "to_tsvector('simple'::regconfig, (title::text || ' '::text) || canonical_summary)"
         ),
+        info={"postgresql_only": True},
         postgresql_using="gin",
     ).ddl_if(dialect="postgresql")
 )
@@ -259,5 +260,20 @@ class VulnerabilityTag(Base):
         ForeignKey("vulnerabilities.id", ondelete="CASCADE"), primary_key=True
     )
     origin: Mapped[str] = mapped_column(String(36), primary_key=True)
-    key: Mapped[str] = mapped_column(String(160), primary_key=True, index=True)
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
     label: Mapped[str] = mapped_column(String(120))
+
+
+Index("ix_vulnerability_tags_lookup", VulnerabilityTag.key, VulnerabilityTag.vulnerability_id)
+
+for table, fields in [
+    (Vulnerability.__table__, ["title", "normalization_key", "canonical_summary"]),
+    (CVERecord.__table__, ["cve_id"]),
+]:
+    Index(
+        f"ix_{table.name}_fragment",
+        *(table.c[field] for field in fields),
+        info={"postgresql_only": True},
+        postgresql_using="gin",
+        postgresql_ops={field: "gin_trgm_ops" for field in fields},
+    ).ddl_if(dialect="postgresql")

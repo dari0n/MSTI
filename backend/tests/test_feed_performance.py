@@ -75,3 +75,32 @@ async def test_feed_query_count_does_not_scale_with_page_size(app, client, admin
             assert item["cve_id"] in item["source_links"][0]["url"]
         counts.append(len(queries))
     assert counts[0] == counts[1]
+
+
+async def test_literal_fragment_and_tag_lookup(app, client, admin_auth):
+    from app.models.intelligence import CVERecord, Vulnerability, VulnerabilityTag
+
+    async with app.state.sessionmaker() as db:
+        item = Vulnerability(
+            title="CVE-2099-1234 mail_50%", normalization_key="other", canonical_summary="a/b"
+        )
+        db.add_all([item, Vulnerability(title="mailZ500", normalization_key="control")])
+        await db.flush()
+        db.add(CVERecord(vulnerability_id=item.id, cve_id="CVE-2099-1234"))
+        for origin in ["manual", "feed"]:
+            db.add(
+                VulnerabilityTag(vulnerability_id=item.id, origin=origin, key="mail", label="Mail")
+            )
+        await db.commit()
+    for term in ["%", "_", "a/b", "099-12", "OTHER", "mail_5"]:
+        result = await client.get("/api/v1/vulnerabilities", params={"q": term})
+        assert result.json()["total"] == 1
+        assert result.json()["items"][0]["id"] == str(item.id)
+    tagged = await client.get("/api/v1/vulnerabilities", params={"tag": "Mail", "q": "1234"})
+    assert tagged.json()["total"] == 1
+    async with app.state.engine.connect() as conn:
+        plan = await conn.exec_driver_sql(
+            "EXPLAIN QUERY PLAN SELECT vulnerability_id FROM vulnerability_tags WHERE key=?",
+            ("mail",),
+        )
+        assert any("COVERING INDEX ix_vulnerability_tags_lookup" in row[-1] for row in plan)

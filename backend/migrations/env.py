@@ -28,7 +28,18 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+    def include_object(obj, name, type_, reflected, compare_to):
+        # Alembic autogenerate does not apply Index.ddl_if during comparisons.
+        if type_ == "index" and not reflected and obj.info.get("postgresql_only"):
+            return connection.dialect.name == "postgresql"
+        return True
+
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
