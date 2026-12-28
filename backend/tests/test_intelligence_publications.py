@@ -905,3 +905,30 @@ async def test_priority_channel_batches_and_promotes(app):
         assert len(bot.calls) == 1
         assert "https://www.cve.org/CVERecord?id=CVE-2099-6601" in bot.calls[0]["text"]
         assert "CVE-2099-6600" not in bot.calls[0]["text"]
+
+
+async def test_priority_brief_does_not_leak_english(app, monkeypatch):
+    from app.services.translation import render_brief, translate
+
+    raw = (
+        "oc through 0.5.10 contains a cookie disclosure vulnerability "
+        "that allows subdomain-controlling attackers to receive session cookies."
+    )
+    brief = render_brief(raw, "unused")
+    assert "0.5.10" in brief and "сеансовые cookie" in brief and "through" not in brief
+    sample = "Mail 3.1 before 3.5 contains an authorization bypass vulnerability in Mail."
+    assert "обход" in translate("Bulletin\n🔵 " + sample, "unused", brief=True)
+    async with app.state.sessionmaker() as db:
+        monkeypatch.setattr(app.state.settings, "translation_dir", "")
+        chat = _chat(-990008, "Team", [], mode="PRIORITY_CVE")
+        db.add(chat)
+        await _ingest(db, "CVE-2099-6690", 7.1, [], summary=raw)
+        await db.commit()
+        item = await db.scalar(select(Publication))
+        bot = FakeBot()
+        result = await deliver_publication(db, app.state.settings, item.id, bot=bot)
+        assert result.status == "SENT"
+        assert "первоисточнике" in bot.calls[0]["text"]
+        assert "through" not in bot.calls[0]["text"]
+        assert "Рекомендуем" not in bot.calls[0]["text"]
+        assert not result.payload["translated"]

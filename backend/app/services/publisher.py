@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 from uuid import UUID
 
@@ -197,21 +198,33 @@ async def deliver_publication(
         if (
             publication.kind == "VULNERABILITY_ALERT"
             and chat.settings.language == "ru"
-            and settings.translation_dir
+            and (settings.translation_dir or publication.payload.get("brief"))
         ):
             from app.services.translation import translate_post
 
-            text = await translate_post(text, settings.translation_dir)
+            if publication.payload.get("brief"):
+                text = await translate_post(text, settings.translation_dir, brief=True)
+                if text == publication.payload["text"] and "Описание источника:" in text:
+                    text = re.sub(
+                        r"Описание источника:\n🔵 [^\n]*[A-Za-z]{3,}[^\n]*",
+                        "Описание доступно в первоисточнике.",
+                        text,
+                    )
+            else:
+                text = await translate_post(text, settings.translation_dir)
             if text != publication.payload["text"]:
-                publication.payload = {**publication.payload, "text": text, "translated": True}
+                publication.payload = {
+                    **publication.payload,
+                    "text": text,
+                    "translated": "Описание доступно в первоисточнике." not in text
+                    or "Машинный перевод · EN → RU" in text,
+                }
         options = {}
         if ".onion" in text.lower():
             options["disable_web_page_preview"] = True
         if publication.payload.get("parse_mode") == "MarkdownV2":
             text = format_telegram_post(text)
             if publication.kind == HOURLY:
-                import re
-
                 text = re.sub(
                     r"CVE\\-\d{4}\\-\d{4,}",
                     lambda match: (

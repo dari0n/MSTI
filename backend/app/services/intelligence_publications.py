@@ -374,12 +374,31 @@ async def enqueue_vulnerability_notifications(
             ):
                 continue
             if payload["event"] == "new":
-                payload["event"] = "new"
                 if not chat.settings.post_template:
                     badge = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🟢"}.get(
                         payload["severity"], "🔵"
                     )
                     _, _, body = payload["text"].partition("\n")
+                    if chat.settings.publication_mode == PRIORITY:
+                        payload["brief"] = True
+                        # Avoid boilerplate and an English headline repeated above the summary.
+                        body = "\n\n".join(
+                            part
+                            for part in body.strip().split("\n\n")
+                            if part.startswith(
+                                (
+                                    "Продукты:",
+                                    "Затронутые версии:",
+                                    "Официальный CVSS:",
+                                    "Описание источника:",
+                                    "Дата публикации:",
+                                    "Источники:",
+                                )
+                            )
+                            or not vulnerability.canonical_summary
+                            and not part.startswith("Рекомендуем:")
+                        )
+                        body = "\n" + body
                     payload["text"] = f"{badge} Новая уязвимость · {cve.cve_id}\n{body}".replace(
                         "Оценка CVSS отсутствует. Требуется проверка аналитика.",
                         "CVSS пока не опубликован.",
