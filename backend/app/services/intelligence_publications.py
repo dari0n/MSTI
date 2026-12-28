@@ -130,10 +130,26 @@ def _range_label(product: AffectedProduct) -> str | None:
 def short_description(text: str) -> str:
     """Keep complete introductory sentences and leave full evidence in the card."""
     text = " ".join(text.split())
-    text = re.sub(r"\S{96,}", "[…]", text)
     sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZА-ЯЁ])", text)
-    result = sentences[0]
-    for sentence in sentences[1:3]:
+    # Avoid a wall of method names. Retain the impact and the vendor's fix, if stated.
+    useful = [s for s in sentences[1:] if not re.search(r"\S{96,}", s)]
+    fix = next(
+        (
+            s
+            for s in useful
+            if re.search(
+                r"\b(?:upgrading to version|fixed in|patched in|resolved in|upgrade to)\s+v?\d",
+                s,
+                re.I,
+            )
+        ),
+        None,
+    )
+    selected = useful[:2]
+    if fix and fix not in selected:
+        selected = selected[:1] + [fix]
+    result = re.sub(r"\S{96,}", "[…]", sentences[0])
+    for sentence in selected:
         if len(result) + len(sentence) > 460:
             break
         result += " " + sentence

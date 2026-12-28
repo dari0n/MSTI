@@ -851,3 +851,21 @@ def test_translation_preserves_version_context(monkeypatch):
     assert tr.translate(text, "fake") == text
     assert calls[0] == "🔵 Affected up to 2.32.0."
     assert all("services.wordpress" not in line and "https://" not in line for line in calls)
+
+
+def test_bulletin_preserves_fix_and_removes_method_list():
+    from app.services.intelligence_publications import short_description
+    from app.services.translation import translate
+
+    original = (
+        "A vulnerability was identified in Example up to 2.1.3. "
+        + "It affects "
+        + "module.method/" * 12
+        + ". "
+        + "Such manipulation of the argument field leads to os command injection. "
+        + "Other information. Upgrading to version 2.1.5 is capable of addressing this issue."
+    )
+    brief = short_description(original)
+    assert "module.method" not in brief
+    post = translate("CVE-2099-4567\n🔵 " + brief, "unused")
+    assert "2.1.3" in post and "команды ОС" in post and "до версии 2.1.5" in post

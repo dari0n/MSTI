@@ -31,6 +31,21 @@ def translate_line(line, folder):
         return line
     prefix = line[: len(line) - len(line.lstrip("🔵 \t"))]
     text = line[len(prefix) :]
+    # Common CNA boilerplate. Match the entire sentence to preserve qualifiers.
+    upgrade = re.fullmatch(
+        r"Upgrading to version (\d+(?:\.\d+)+) is capable of addressing this issue\.", text
+    )
+    if upgrade:
+        return prefix + f"Обновление до версии {upgrade[1]} может устранить проблему."
+    if re.fullmatch(
+        r"Such manipulation of the argument [\w./-]+ leads to os command injection\.", text, re.I
+    ):
+        return prefix + "Изменение параметров позволяет внедрять команды ОС."
+    affected = re.fullmatch(
+        r"A vulnerability was identified in ([\w .+-]{1,70}) up to (\d+(?:\.\d+)+)\.", text
+    )
+    if affected:
+        return prefix + f"Уязвимость обнаружена в {affected[1]} в версиях до {affected[2]}."
     tokenizer, engine = model(folder)
     pieces = tokenizer.encode(text, out_type=str)
     if not pieces or len(pieces) > 480:
