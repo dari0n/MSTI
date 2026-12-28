@@ -101,6 +101,7 @@ test('open favorite history and inspect same-source CVSS changes', async ({ page
       user: { email: 'test@example.org', roles: ['READ_ONLY'], permissions: ['vulnerability:read'] },
       csrf_token: 'fixture',
     } })
+    if (path.endsWith('/lifecycle'))return route.fulfill({json:[]})
     if (path.endsWith('/timeline')) return route.fulfill({ json: {
       version: 3, seen_version: 2, more: false, items: [{
         id: 's1', source: 'NVD_CVE', external_id: item.cve_id, at: '2026-01-01T10:00:00Z',
@@ -116,8 +117,9 @@ test('open favorite history and inspect same-source CVSS changes', async ({ page
   await history.getByRole('button', { name: /Сравнить версии/ }).click()
   await expect(history).toContainText('− Убрано')
   await expect(history).toContainText('+ Добавлено')
-  await page.getByRole('tab', { name: 'Карточка' }).click()
-  await expect(history).toBeHidden()
+  await page.locator('#bulletin-card').scrollIntoViewIfNeeded()
+  await expect(history).toBeVisible()
+  await expect(page.locator('#bulletin-card')).toBeInViewport()
 })
 
 test('statistics keeps filters across modules and links to matches', async ({ page }) => {
@@ -154,6 +156,7 @@ test('fresh records precede saved row and resume can be switched off',async ({pa
       const resume=url.searchParams.get('anchor')===old.id
       return route.fulfill({json:{items:resume?[fresh,old]:[old],position:resume?1:null,total:resume?2:1,limit:50,offset:0,as_of:'2026-01-01T00:00:00Z',new_count:resume?1:0}})
     }
+    if(url.pathname.endsWith('/timeline'))return route.fulfill({json:{items:[],version:1}})
     if(url.pathname.endsWith(old.id))return route.fulfill({json:old})
     return route.fulfill({json:[]})
   })
@@ -222,6 +225,7 @@ test('responsive live composer edits a local translation and sends once',async({
     const reply=json=>route.fulfill({json})
     if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','telegram:write']},csrf_token:'test'})
     if(path.endsWith('/vulnerabilities'))return reply({items:[card],total:1,limit:50,offset:0})
+    if(path.endsWith('/timeline'))return reply({items:[],version:1})
     if(path.endsWith(card.id))return reply(card)
     if(path.endsWith('/telegram/translate'))return reply({text:card.cve_id+'\n🔵 Перевод',changed:true})
     if(path.endsWith('/telegram')){
@@ -241,9 +245,11 @@ test('responsive live composer edits a local translation and sends once',async({
   await page.getByRole('button',{name:card.cve_id,exact:true}).click()
   const dialog=page.locator('[data-feed-card]')
   await expect(dialog.getByText(/Editor released/)).toHaveCount(1)
-  await expect(dialog.locator('#post-editor')).not.toBeVisible()
-  await expect(dialog.getByRole('tab',{name:'История · 1'})).toHaveCSS('white-space','nowrap')
-  await page.getByText('К посту Telegram',{exact:false}).click()
+  await expect(dialog.getByRole('tab')).toHaveCount(0)
+  await expect(dialog.locator('.bulletin-part > h3')).toHaveText(['Карточка','События','История 1','Пост в Telegram'])
+  await expect(dialog.locator('#post-editor')).toBeVisible()
+  await dialog.getByText('К посту Telegram',{exact:false}).click()
+  await expect(dialog.locator('#bulletin-post h3')).toBeInViewport()
   await page.getByRole('button',{name:'Перевести на русский',exact:true}).last().click()
   await expect(page.locator('.tg-message blockquote')).toContainText('Перевод')
   await page.getByText('Изменить пост',{exact:true}).click()

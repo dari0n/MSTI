@@ -10,6 +10,7 @@ function gap(seconds:number) {
 export function Lifecycle({id}:{id:string}) {
   const result=useReport<Event[]>('/vulnerabilities/'+id+'/lifecycle',0)
   if (!result?.data) return <p role="status">{result?.error||'Загрузка событий…'}</p>
+  if(!result.data.length)return <p className="py-3 text-sm text-muted-foreground">Событий пока нет.</p>
   return <div className="space-y-4 py-3">
     <p className="text-xs leading-5 text-muted-foreground">Публикации датированы источниками. Для оценок и исправлений указано, когда MSTI впервые получил сведения. Интервалы рассчитаны от предыдущего события.</p>
     <ol className="ml-2 text-sm">{result.data.map((event,i)=><li key={i} className="relative border-l pb-5 pl-5">

@@ -21,7 +21,6 @@ import { useAuth } from '@/hooks/useAuth'
 import { TelegramPost } from '@/components/TelegramPosts'
 import { TagFilter, TagEditor, TagList } from '@/components/Tags'
 import { Timeline } from '@/components/Timeline'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -63,7 +62,11 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   const [error, setError] = useState('')
   const [detail, setDetail] = useState<VulnerabilityDetail | null>(null)
   const [saving, setSaving] = useState(false)
-  const [tab, setTab] = useState('card')
+  const section=useRef('card')
+  function jumpTo(key:string){
+    section.current=key
+    document.getElementById('bulletin-'+key)?.scrollIntoView({block:'start'})
+  }
   const [detailLoading, setDetailLoading] = useState(false)
 
   const {prefs,storage}=useWorkspace()
@@ -156,10 +159,13 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     try {
       const next=await api.get<VulnerabilityDetail>(`/vulnerabilities/${item.id}`)
       if(seq!==detailId.current)return
-      setTab(initialTab)
+      section.current=initialTab
       setDetail(next)
       mark(next,initialTab)
-      requestAnimationFrame(()=>document.getElementById('entry-'+item.id)?.scrollIntoView({block:'nearest'}))
+      requestAnimationFrame(()=>{
+        document.getElementById('entry-'+item.id)?.scrollIntoView({block:'nearest'})
+        if(initialTab!=='card')jumpTo(initialTab)
+      })
     } catch (err) { if(seq===detailId.current)toast.error(errorMessage(err)) }
     finally { if(seq===detailId.current)setDetailLoading(false) }
   }
@@ -171,7 +177,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
   function move(step:number){
     const item=feed.items[current<0?0:current+step]
     if (!item)return
-    if(detail)void openDetail(item,tab)
+    if(detail)void openDetail(item,section.current)
     else {
       mark(item)
       document.getElementById('entry-'+item.id)?.scrollIntoView({block:'nearest'})
@@ -292,19 +298,14 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           <Button size="sm" variant="outline" disabled={current<0||current>=feed.items.length-1||detailLoading} onClick={()=>move(1)}>Следующая →</Button>
           <Button size="sm" variant="ghost" className="ml-auto text-primary" onClick={()=>copyIds([detail])}>Копировать ID</Button>
         </div>
-      <Tabs value={tab} onValueChange={value=>{setTab(value);mark(detail,value)}} className="min-w-0">
-        <TabsList aria-label="Разделы карточки" className="card-tabs">
-          <TabsTrigger value="card">Карточка</TabsTrigger>
-          <TabsTrigger value="life">События</TabsTrigger>
-          <TabsTrigger value="history">История · {detail.snapshots_count}</TabsTrigger>
-          {canPost && <TabsTrigger value="post">К посту Telegram</TabsTrigger>}
-        </TabsList>
-        {canPost && <TabsContent value="post" forceMount className="data-[state=inactive]:hidden">
-          <TelegramPost key={detail.id+":"+detail.version} id={detail.id} version={detail.version} />
-        </TabsContent>}
-        <TabsContent value="life"><SourceLinks links={detail.source_links} kinds={detail.sources} /><Lifecycle id={detail.id} /></TabsContent>
-        <TabsContent value="history"><Timeline id={detail.id} /></TabsContent>
-        <TabsContent value="card"><div className="space-y-5">
+        <nav aria-label="Переход к разделу" className="bulletin-links">
+          {['События','История',...(canPost?['К посту Telegram']:[])].map((label,i)=>{
+            const key=['life','history','post'][i]
+            return <button type="button" key={key} onClick={()=>{mark(detail,key);jumpTo(key)}}>{label}</button>
+          })}
+        </nav>
+        <section id="bulletin-card" className="bulletin-part space-y-4">
+          <h3>Карточка</h3>
           <div className="space-y-2">
             {/[A-Za-z]{3,}/.test(copy.body) ? <Translation text={copy.body}/> :
               <p className="whitespace-pre-wrap text-sm leading-6">{copy.body || 'Описание не предоставлено источником.'}</p>}
@@ -319,6 +320,19 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           }} />
           {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}{typeof product.conditions.vulnerable_version_range === 'string' && <code className="mt-1 block break-all text-[10px] text-muted-foreground">Исходный диапазон: {product.conditions.vulnerable_version_range}</code>}{product.version_ranges.map((range) => <code key={range.id} className="mt-1 block break-all rounded bg-secondary/50 p-1.5 text-[10px] text-muted-foreground">{formatVersionRange(range)}</code>)}{product.patch_status === 'PATCH_AVAILABLE' && <div className="mt-1 text-[10px] text-primary">Patch: {String(product.conditions.first_patched_version || 'доступен')}</div>}</div>)}</div>}</div><div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
           <section className="space-y-2"><h3 className="field-label">Первоисточники</h3><SourceLinks links={detail.source_links} kinds={detail.sources} /></section>
-          </div></TabsContent></Tabs></>}</DialogContent></Dialog>
+        </section>
+        <section id="bulletin-life" className="bulletin-part">
+          <h3>События</h3>
+          <Lifecycle id={detail.id}/>
+        </section>
+        <section id="bulletin-history" className="bulletin-part">
+          <h3>История <span className="text-sm text-muted-foreground">{detail.snapshots_count}</span></h3>
+          <Timeline id={detail.id}/>
+        </section>
+        {canPost && <section id="bulletin-post" className="bulletin-part">
+          <h3>Пост в Telegram</h3>
+          <TelegramPost key={detail.id+":"+detail.version} id={detail.id} version={detail.version}/>
+        </section>}
+        </>}</DialogContent></Dialog>
   </div>
 }
