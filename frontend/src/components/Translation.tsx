@@ -6,6 +6,7 @@ type TranslatorAPI = {
 
 export function Translation({text}:{text:string}) {
   const [translated,setTranslated]=useState('')
+  const [showOriginal,setShowOriginal]=useState(false)
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
   const [auto,setAuto]=useState(false)
@@ -30,9 +31,10 @@ export function Translation({text}:{text:string}) {
     return ()=>clearTimeout(timer)
   },[translate])
   return <div className="space-y-2 text-xs">
-    <div className="flex flex-wrap items-center gap-4">
-      <button type="button" disabled={busy} className="text-primary hover:underline" onClick={()=>void translate()}>
-        {busy?'Перевод…':'Перевести EN → RU'}</button>
+    <p className="whitespace-pre-wrap text-sm leading-6">{translated&&!showOriginal?translated:text}</p>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <button type="button" disabled={busy} className="text-primary hover:underline" onClick={()=>translated?setShowOriginal(!showOriginal):void translate()}>
+        {busy?'Перевод…':translated?(showOriginal?'Показать перевод':'Показать оригинал'):'Перевести EN → RU'}</button>
       <label className="flex items-center gap-2"><input type="checkbox" checked={auto} onChange={e=>{
         setAuto(e.target.checked)
         try { localStorage.setItem('msti.auto.en.ru',e.target.checked?'on':'off') } catch { setMessage('Настройка недоступна в этом браузере.') }
@@ -40,6 +42,6 @@ export function Translation({text}:{text:string}) {
       }} />Автоперевод в этом браузере</label>
     </div>
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
-    {translated && <div className="whitespace-pre-wrap rounded-lg bg-secondary/50 p-3 text-sm leading-6"><p className="text-xs text-primary">Машинный перевод</p>{translated}</div>}
+    {translated&&!showOriginal && <p className="text-muted-foreground">Машинный перевод</p>}
   </div>
 }

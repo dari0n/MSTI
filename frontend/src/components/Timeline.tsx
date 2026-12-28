@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { bulletinText } from '@/lib/bulletin'
 import { History } from 'lucide-react'
 import { api, errorMessage } from '@/lib/api'
 import { formatDate } from '@/components/StatusBadge'
@@ -29,7 +30,16 @@ function Values({ values, old, first }: { values: string[]; old?: boolean; first
 
 function EventRow({ item }: { item: Snapshot }) {
   const [expanded, setExpanded] = useState(false)
-  const changes = item.changes
+  const summary=item.changes.find(change=>change.field==='summary')
+  const changes=item.changes.filter(change=>{
+    if(change.field!=='title'||!summary)return true
+    return (['added','removed'] as const).some(side=>change[side].some((title,i)=>{
+      const body=summary[side][i]
+      if(!body)return true
+      const fields=bulletinText({advisory_id:item.external_id,title,canonical_summary:body})
+      return !!fields.heading || fields.body!==bulletinText({advisory_id:item.external_id,canonical_summary:body}).body
+    }))
+  })
   const compact = changes.filter(c => ['score', 'patches', 'versions', 'status'].includes(c.field))
   const score = changes.find(c => c.field === 'score')
   return <li className="relative border-l pl-5 pb-5 last:pb-0">

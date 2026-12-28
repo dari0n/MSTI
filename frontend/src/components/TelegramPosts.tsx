@@ -117,8 +117,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
-  return <section id="post-editor" className="min-w-0 space-y-3 border-t pt-4 text-sm">
-    <h3 className="flex items-center gap-2 font-semibold"><Send size={15} />Пост в Telegram</h3>
+  return <section id="post-editor" className="min-w-0 space-y-3 pt-2 text-sm">
     {!options && !error && <p role="status">Подготовка поста…</p>}
     {(!options?.length && (options || error)) && <Button variant="outline" onClick={() => {
       setError('')

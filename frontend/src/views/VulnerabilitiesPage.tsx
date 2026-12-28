@@ -1,5 +1,6 @@
 'use client'
 
+import { bulletinText } from '@/lib/bulletin'
 import { RiskScore } from '@/components/Risk'
 import { SourceLinks } from '@/components/SourceLinks'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -201,6 +202,8 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     return ()=>window.removeEventListener('keydown',press)
   })
 
+  const copy=bulletinText(detail??{})
+  const canPost=user?.permissions.includes('telegram:write')
   return <div className="space-y-5">
     <nav data-tour="views" aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
       {(Object.keys(views) as FeedView[]).map(mode =>
@@ -249,7 +252,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         {previous.id===item.id&&<span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">Здесь остановились</span>}
         {previous.asOf&&Date.parse(item.first_seen_at)>Date.parse(previous.asOf)&&<span className="text-xs text-primary">Новая</span>}
         {item.changed && <button className="rounded bg-amber-400/10 px-2 py-1 text-amber-300 hover:underline" onClick={() => openDetail(item, 'history')}>Что изменилось?</button>}</div>
-        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{item.canonical_summary || item.title}</p>}
+        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{bulletinText(item).body}</p>}
         {!!item.possible_duplicates?.length && <details className="my-2 text-xs">
           <summary className="cursor-pointer text-amber-300">Возможный дубль · общая ссылка</summary>
           <div className="mt-2 flex flex-wrap gap-2">{item.possible_duplicates.map(id=><Link key={id} href={feedUrl('all',id)} className="text-primary hover:underline">{id}</Link>)}</div>
@@ -272,30 +275,50 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
     }}>
       <DialogContent data-feed-card="" key={detail?.id} className={'max-h-[90dvh] overflow-y-auto sm:max-w-3xl '+(prefs.panel?'feed-panel':'')}
         onInteractOutside={event=>{if(prefs.panel&&desktop&&(event.target as HTMLElement).closest('table'))event.preventDefault()}}>
-        {detail && <><DialogHeader className="pr-8"><DialogTitle className="mono text-primary">{detail.cve_id || detail.advisory_id}</DialogTitle><DialogDescription>{detail.title}</DialogDescription>{user?.permissions.includes('telegram:write') && <button className="w-fit rounded-lg bg-primary/10 px-4 py-2 text-sm font-medium text-primary" onClick={()=>{setTab('card');requestAnimationFrame(()=>document.getElementById('post-editor')?.scrollIntoView({block:'start'}))}}>К посту Telegram ↓</button>}</DialogHeader>
+        {detail && <>
+        <DialogHeader className="pr-8 text-left">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <DialogTitle className="mono text-primary">{detail.cve_id || detail.advisory_id}</DialogTitle>
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              CVSS {detail.cvss_version} <RiskScore score={detail.cvss_score} vector={detail.cvss_vector}/>
+            </span>
+          </div>
+          <DialogDescription className={copy.heading?'text-sm leading-6':'sr-only'}>
+            {copy.heading || 'Сведения об уязвимости и история изменений'}
+          </DialogDescription>
+        </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={current<=0||detailLoading} onClick={()=>move(-1)}>← Предыдущая</Button>
           <Button size="sm" variant="outline" disabled={current<0||current>=feed.items.length-1||detailLoading} onClick={()=>move(1)}>Следующая →</Button>
-          <button className="ml-auto text-xs text-primary" onClick={()=>copyIds([detail])}>Копировать ID</button>
+          <Button size="sm" variant="ghost" className="ml-auto text-primary" onClick={()=>copyIds([detail])}>Копировать ID</Button>
         </div>
       <Tabs value={tab} onValueChange={value=>{setTab(value);mark(detail,value)}} className="min-w-0">
-        <TabsList aria-label="Разделы карточки">
+        <TabsList aria-label="Разделы карточки" className="card-tabs">
           <TabsTrigger value="card">Карточка</TabsTrigger>
           <TabsTrigger value="life">События</TabsTrigger>
           <TabsTrigger value="history">История · {detail.snapshots_count}</TabsTrigger>
+          {canPost && <TabsTrigger value="post">К посту Telegram</TabsTrigger>}
         </TabsList>
+        {canPost && <TabsContent value="post" forceMount className="data-[state=inactive]:hidden">
+          <TelegramPost key={detail.id+":"+detail.version} id={detail.id} version={detail.version} />
+        </TabsContent>}
         <TabsContent value="life"><SourceLinks links={detail.source_links} kinds={detail.sources} /><Lifecycle id={detail.id} /></TabsContent>
         <TabsContent value="history"><Timeline id={detail.id} /></TabsContent>
         <TabsContent value="card"><div className="space-y-5">
+          <div className="space-y-2">
+            {/[A-Za-z]{3,}/.test(copy.body) ? <Translation text={copy.body}/> :
+              <p className="whitespace-pre-wrap text-sm leading-6">{copy.body || 'Описание не предоставлено источником.'}</p>}
+          </div>
+          {(detail.cve_status||detail.published_at) && <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            {detail.cve_status && <span>Статус · {detail.cve_status}</span>}
+            {detail.published_at && <span>Опубликовано · {formatDate(detail.published_at)}</span>}
+          </div>}
           <TagEditor {...filter} id={detail.id} items={detail.tags ?? []} update={next => {
             setDetail(current => current?.id === detail.id ? { ...current, tags: next } : current)
             void load(feed.offset)
           }} />
-          <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{detail.canonical_summary || 'Описание не предоставлено источником.'}</p>
-          {detail.canonical_summary && /[A-Za-z]{3,}/.test(detail.canonical_summary) && <Translation text={detail.canonical_summary} />}
-          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}<div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['CVSS', detail.cvss_score?.toFixed(1) || '—'], ['Статус', detail.cve_status || detail.record_type], ['Снимки', detail.snapshots_count], ['Источников', detail.sources.length]].map(([label, value]) => <div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-[10px] text-muted-foreground">{label}</div><div className="mono mt-1 text-sm font-semibold">{label==='CVSS'?<RiskScore score={detail.cvss_score} expanded />:value}</div></div>)}</div>{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}{typeof product.conditions.vulnerable_version_range === 'string' && <code className="mt-1 block break-all text-[10px] text-muted-foreground">Исходный диапазон: {product.conditions.vulnerable_version_range}</code>}{product.version_ranges.map((range) => <code key={range.id} className="mt-1 block break-all rounded bg-secondary/50 p-1.5 text-[10px] text-muted-foreground">{formatVersionRange(range)}</code>)}{product.patch_status === 'PATCH_AVAILABLE' && <div className="mt-1 text-[10px] text-primary">Patch: {String(product.conditions.first_patched_version || 'доступен')}</div>}</div>)}</div>}</div><div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
+          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}{typeof product.conditions.vulnerable_version_range === 'string' && <code className="mt-1 block break-all text-[10px] text-muted-foreground">Исходный диапазон: {product.conditions.vulnerable_version_range}</code>}{product.version_ranges.map((range) => <code key={range.id} className="mt-1 block break-all rounded bg-secondary/50 p-1.5 text-[10px] text-muted-foreground">{formatVersionRange(range)}</code>)}{product.patch_status === 'PATCH_AVAILABLE' && <div className="mt-1 text-[10px] text-primary">Patch: {String(product.conditions.first_patched_version || 'доступен')}</div>}</div>)}</div>}</div><div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
           <section className="space-y-2"><h3 className="field-label">Первоисточники</h3><SourceLinks links={detail.source_links} kinds={detail.sources} /></section>
-          <TelegramPost key={detail.id+":"+detail.version} id={detail.id} version={detail.version} />
           </div></TabsContent></Tabs></>}</DialogContent></Dialog>
   </div>
 }

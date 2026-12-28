@@ -215,7 +215,7 @@ test('official source can opt into Tor without submitting an API key',async({pag
 })
 
 test('responsive live composer edits a local translation and sends once',async({page})=>{
-  const card={id:'13072cab-b262-49e9-aae9-e73d05e02693',cve_id:'CVE-2099-4567',title:'Mail',version:1,sources:['NVD_CVE'],affected_products:[],categories:[],snapshots_count:1}
+  const card={id:'13072cab-b262-49e9-aae9-e73d05e02693',cve_id:'CVE-2099-4567',title:'CVE-2099-4567: Editor released a sec',canonical_summary:'Editor released a security update.',version:1,sources:['NVD_CVE'],affected_products:[],categories:[],snapshots_count:1}
   const sent=[]
   await page.route('**/api/v1/**',route=>{
     const req=route.request(), path=new URL(req.url()).pathname
@@ -239,6 +239,10 @@ test('responsive live composer edits a local translation and sends once',async({
     expect(await page.locator('.feed-list').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
   }
   await page.getByRole('button',{name:card.cve_id,exact:true}).click()
+  const dialog=page.locator('[data-feed-card]')
+  await expect(dialog.getByText(/Editor released/)).toHaveCount(1)
+  await expect(dialog.locator('#post-editor')).not.toBeVisible()
+  await expect(dialog.getByRole('tab',{name:'История · 1'})).toHaveCSS('white-space','nowrap')
   await page.getByText('К посту Telegram',{exact:false}).click()
   await page.getByRole('button',{name:'Перевести на русский',exact:true}).last().click()
   await expect(page.locator('.tg-message blockquote')).toContainText('Перевод')
