@@ -21,6 +21,7 @@ from app.models.intelligence import Vulnerability
 from app.models.system import Operation
 from app.models.telegram import Publication, PublicationHistory, TelegramChat
 from app.services.chats import publishing_globally_enabled
+from app.services.hourly import HOURLY, PRIORITY
 from app.services.intelligence_publications import auto_first_enabled, candidates
 from app.services.signals import ALERT
 from app.services.telegram_schedule import DIGEST, queue_digests, schedule
@@ -102,7 +103,12 @@ async def deliver_publication(
     globally_enabled = await publishing_globally_enabled(db)
     blocked_reason = _block_reason(chat, globally_enabled)
     live = publication.payload.get("live_cve")
-    expected_mode = "LIVE_CVE" if live else "AUTOMATIC"
+    expected_mode = publication.payload.get("mode", "LIVE_CVE") if live else "AUTOMATIC"
+    if publication.kind == HOURLY:
+        if chat.settings.publication_mode != PRIORITY or not await auto_first_enabled(db):
+            blocked_reason = "Hourly delivery disabled"
+        elif not publication.payload.get("entries"):
+            blocked_reason = "All CVEs moved out of this digest"
     if publication.payload.get("event") == "score" and not chat.settings.edit_updates:
         blocked_reason = "CVSS notifications disabled"
     if live and chat.settings.publication_mode != expected_mode:
@@ -203,6 +209,21 @@ async def deliver_publication(
             options["disable_web_page_preview"] = True
         if publication.payload.get("parse_mode") == "MarkdownV2":
             text = format_telegram_post(text)
+            if publication.kind == HOURLY:
+                import re
+
+                text = re.sub(
+                    r"CVE\\-\d{4}\\-\d{4,}",
+                    lambda match: (
+                        "["
+                        + match[0]
+                        + "](https://www.cve.org/CVERecord?id="
+                        + match[0].replace("\\", "")
+                        + ")"
+                    ),
+                    text,
+                )
+                options["disable_web_page_preview"] = True
             options["parse_mode"] = "MarkdownV2"
         if edit_id := publication.payload.get("edit_id"):
             message = await active_bot.edit_message_text(

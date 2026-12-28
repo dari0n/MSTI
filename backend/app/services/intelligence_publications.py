@@ -27,6 +27,7 @@ from app.services.chats import (
     matches_vendor_product_filter,
     publishing_globally_enabled,
 )
+from app.services.hourly import DIRECT, PRIORITY, route_priority
 from app.services.post_template import render_template
 from app.services.references import publication_links
 
@@ -293,7 +294,7 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
         settings = chat.settings
         if _chat_is_blocked(chat):
             continue
-        if settings.publication_mode == "LIVE_CVE":
+        if settings.publication_mode in DIRECT:
             payload = vulnerability_alert_payload(
                 vulnerability,
                 _matching_products(products, []),
@@ -302,6 +303,7 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
                 settings.post_template,
             )
             payload["live_cve"] = True
+            payload["mode"] = settings.publication_mode
             payload["links"] = publication_links(source_urls)[:3]
             yield chat, payload, False
             continue
@@ -362,7 +364,16 @@ async def enqueue_vulnerability_notifications(
                     .limit(1)
                     .with_for_update()
                 )
-            if automatic or (pending and pending.payload.get("event") != "score"):
+            payload["event"] = (
+                "new"
+                if automatic or (pending and pending.payload.get("event") != "score")
+                else "score"
+            )
+            if chat.settings.publication_mode == PRIORITY and await route_priority(
+                db, chat, payload, score, pending
+            ):
+                continue
+            if payload["event"] == "new":
                 payload["event"] = "new"
                 if not chat.settings.post_template:
                     badge = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🟢"}.get(
@@ -551,6 +562,7 @@ async def post_options(db, vulnerability_id):
             "telegram_id": str(chat.telegram_chat_id),
             "review": review,
             "live": bool(payload.get("live_cve")),
+            "priority": payload.get("mode") == PRIORITY,
             "translate_ru": chat.settings.language == "ru",
             "text": payload["text"],
             "version": record.version,
@@ -586,7 +598,7 @@ async def send_post(
     if previous:
         return {"status": previous.status, "duplicate": True}
     if review_only and (
-        chat.settings.publication_mode == "LIVE_CVE"
+        chat.settings.publication_mode in DIRECT
         or (
             chat.settings.publication_mode == "AUTOMATIC"
             and record.cve
@@ -597,7 +609,7 @@ async def send_post(
     if scheduled_at:
         if scheduled_at <= utcnow():
             raise conflict("INVALID_TIME", "Выберите время в будущем.")
-        if chat.settings.publication_mode != "LIVE_CVE" and (
+        if chat.settings.publication_mode not in DIRECT and (
             chat.settings.publication_mode != "AUTOMATIC"
             or not record.cve
             or cvss_severity(record.cve.cvss_score) is None

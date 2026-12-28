@@ -23,13 +23,14 @@ from app.services.chats import (
     get_chat,
     matches_vendor_product_filter,
 )
+from app.services.hourly import DIRECT
 
 MODERATION_STATUSES = {"PENDING", "APPROVED", "REJECTED", "ARCHIVED"}
 
 
 def moderation_to_out(item: ModerationItem, *, include_history: bool = False):
     payload = item.payload or {}
-    archived = item.status == "PENDING" and item.chat.settings.publication_mode == "LIVE_CVE"
+    archived = item.status == "PENDING" and item.chat.settings.publication_mode in DIRECT
     values = {
         "id": item.id,
         "chat_id": item.chat_id,
@@ -90,7 +91,7 @@ async def list_moderation_items(
         )
     filters = []
     if status in {"PENDING", "ARCHIVED"}:
-        direct = TelegramChat.settings.has(TelegramChatSettings.publication_mode == "LIVE_CVE")
+        direct = TelegramChat.settings.has(TelegramChatSettings.publication_mode.in_(DIRECT))
         filters.extend(
             [ModerationItem.status == "PENDING", direct if status == "ARCHIVED" else ~direct]
         )
@@ -197,7 +198,7 @@ async def approve_moderation_item(
     item = await _pending_item_for_update(db, item_id, expected_version)
     chat = await get_chat(db, item.chat_id, for_update=True)
     await assert_chat_can_receive(db, chat)
-    if chat.settings.publication_mode == "LIVE_CVE":
+    if chat.settings.publication_mode in DIRECT:
         raise conflict(
             "CHAT_CHANGED", "Чат перешёл на прямую отправку. Откройте актуальную карточку."
         )

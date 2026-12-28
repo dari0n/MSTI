@@ -2192,7 +2192,7 @@ components:
             enabled: {type: boolean}
             notify_on_status_change: {type: boolean}
         weekly_digest: {$ref: '#/components/schemas/WeeklySchedule'}
-        publication_mode: {type: string, enum: [AUTOMATIC, APPROVAL_REQUIRED, LIVE_CVE]}
+        publication_mode: {type: string, enum: [AUTOMATIC, APPROVAL_REQUIRED, LIVE_CVE, PRIORITY_CVE]}
         publication_frequency_seconds: {type: integer, minimum: 0}
     TelegramChat:
       type: object

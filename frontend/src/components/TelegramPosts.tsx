@@ -48,7 +48,7 @@ export function AutoPosts() {
         <span className={'block h-5 w-5 rounded-full bg-background transition-transform ' + (enabled ? 'translate-x-5' : '')} />
       </span>
     </button>
-    <p className="text-xs leading-5 text-muted-foreground">Только при первом появлении записи. В режиме «Все новые CVE» пост уходит сразу, даже без CVSS. Для остальных чатов действуют их фильтры и правила согласования.</p>
+    <p className="text-xs leading-5 text-muted-foreground">Режим задаётся в Telegram-чатах. В режиме «CVSS ≥ 7 + сводка» только высокие и критические оценки уходят сразу. Остальные — раз в час.</p>
     {settings?.values['telegram.quiet_hours']?.enabled&&<p className="text-xs">Тихие часы · {settings.values['telegram.quiet_hours'].start}–{settings.values['telegram.quiet_hours'].end} · {settings.values['system.timezone']}</p>}
     {stopped && <p className="text-xs">Отправка остановлена в настройках Telegram.</p>}
     {missing && <p className="text-xs">Сначала подключите токен Telegram-бота.</p>}
@@ -56,7 +56,7 @@ export function AutoPosts() {
   </section>
 }
 
-type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; translate_ru?: boolean; text: string; version: number }
+type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; priority?:boolean; translate_ru?: boolean; text: string; version: number }
 const statuses: Record<string,string> = {
   SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
   BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
@@ -132,7 +132,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
     </select>}
     {chat && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-muted-foreground">{chat.live?'Все новые CVE · напрямую':chat.review?'С подтверждением':'Прямая отправка'}</span>
+        <span className="text-muted-foreground">{chat.priority?'CVSS ≥ 7 + сводка · ручная отправка сразу':chat.live?'Все новые CVE · напрямую':chat.review?'С подтверждением':'Прямая отправка'}</span>
         <select aria-label="Обои Telegram" className="rounded-lg border bg-card px-3" value={wall} onChange={e=>setWall(e.target.value)}>
           <option value="night">Ночь</option><option value="mint">Мята</option><option value="paper">Бумага</option>
         </select>

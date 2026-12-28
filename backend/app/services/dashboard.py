@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.moderation import ModerationItem
 from app.models.telegram import Publication, TelegramChat, TelegramChatSettings
+from app.services.hourly import DIRECT
 
 
 async def get_dashboard_summary(db: AsyncSession) -> dict:
@@ -28,7 +29,7 @@ async def get_dashboard_summary(db: AsyncSession) -> dict:
             ModerationItem.status == "PENDING",
             ~ModerationItem.chat_id.in_(
                 select(TelegramChatSettings.chat_id).where(
-                    TelegramChatSettings.publication_mode == "LIVE_CVE"
+                    TelegramChatSettings.publication_mode.in_(DIRECT)
                 )
             ),
         )

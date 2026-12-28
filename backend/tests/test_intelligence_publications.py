@@ -869,3 +869,39 @@ def test_bulletin_preserves_fix_and_removes_method_list():
     assert "module.method" not in brief
     post = translate("CVE-2099-4567\n🔵 " + brief, "unused")
     assert "2.1.3" in post and "команды ОС" in post and "до версии 2.1.5" in post
+
+
+async def test_priority_channel_batches_and_promotes(app):
+    from app.services.hourly import HOURLY
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-990000, "Team", [], mode="PRIORITY_CVE")
+        chat.settings.edit_updates = True
+        db.add(chat)
+        for index, score in enumerate([None, 2.3, 6.9, 7.0, 9.8]):
+            await _ingest(db, f"CVE-2099-660{index}", score, [])
+        await db.commit()
+        digest = await db.scalar(select(Publication).where(Publication.kind == HOURLY))
+        assert len(digest.payload["entries"]) == 3
+        assert await db.scalar(select(func.count(Publication.id))) == 3
+        bot = FakeBot()
+        assert (
+            await deliver_publication(db, app.state.settings, digest.id, bot=bot)
+        ).status == "PENDING"
+        assert not bot.calls
+        await _ingest(db, "CVE-2099-6600", 7.0, [], summary="rating added")
+        await _ingest(db, "CVE-2099-6601", 4.5, [], summary="updated rating")
+        await db.commit()
+        await db.refresh(digest)
+        assert len(digest.payload["entries"]) == 2
+        assert "6600" not in digest.payload["text"]
+        assert "4.5" in digest.payload["text"]
+        assert await db.scalar(select(func.count(Publication.id))) == 4
+        digest.next_attempt_at = utcnow() - timedelta(seconds=1)
+        await db.commit()
+        assert (
+            await deliver_publication(db, app.state.settings, digest.id, bot=bot)
+        ).status == "SENT"
+        assert len(bot.calls) == 1
+        assert "https://www.cve.org/CVERecord?id=CVE-2099-6601" in bot.calls[0]["text"]
+        assert "CVE-2099-6600" not in bot.calls[0]["text"]
