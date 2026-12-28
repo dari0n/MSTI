@@ -574,7 +574,7 @@ async def post_options(db, vulnerability_id):
     record = await db.get(Vulnerability, vulnerability_id)
     if record is None:
         raise not_found("Vulnerability")
-    return [
+    options = [
         {
             "id": chat.id,
             "title": chat.title,
@@ -588,6 +588,25 @@ async def post_options(db, vulnerability_id):
         }
         async for chat, payload, review in candidates(db, record)
     ]
+    by_key = {intelligence_delivery_key(item["id"], record): item for item in options}
+    if by_key:
+        rows = await db.execute(
+            select(
+                Publication.delivery_key,
+                Publication.status,
+                Publication.sent_at,
+                Publication.telegram_message_id,
+            ).where(Publication.delivery_key.in_(by_key))
+        )
+        for key, status, sent_at, message_id in rows:
+            if sent_at and sent_at.tzinfo is None:
+                sent_at = sent_at.replace(tzinfo=UTC)
+            by_key[key]["delivery"] = {
+                "status": status,
+                "sent_at": sent_at,
+                "message_id": message_id,
+            }
+    return options
 
 
 async def send_post(

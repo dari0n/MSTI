@@ -56,7 +56,8 @@ export function AutoPosts() {
   </section>
 }
 
-type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; priority?:boolean; translate_ru?: boolean; text: string; version: number }
+type Delivery = { status: string; sent_at?: string; message_id?: number }
+type Destination = { delivery?: Delivery; id: string; title: string; telegram_id: string; review: boolean; live?: boolean; priority?:boolean; translate_ru?: boolean; text: string; version: number }
 const statuses: Record<string,string> = {
   SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
   BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
@@ -84,11 +85,13 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       if (!live) return
       if (data.some(item => item.version !== version)) throw new Error('Карточка изменилась. Откройте её заново.')
       setOptions(data)
-      setSelected(data.length === 1 ? data[0].id : '')
+      setSelected(prev => data.some(item => item.id === prev) ? prev : data.length === 1 ? data[0].id : '')
     }).catch(err => { if (live) setError(errorMessage(err)) })
     return () => { live = false }
   }, [allowed, path, version, attempt])
   if (!allowed) return null
+  const delivery = chat?.delivery
+  const channel = chat?.telegram_id.match(/^-100([1-9]\d*)$/)?.[1]
   const heading=chat?.text.split('\n')[0] ?? ''
   const body=draft ?? chat?.text.split('\n').slice(1).join('\n') ?? ''
   const post=heading+'\n'+body
@@ -113,7 +116,10 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       if(schedule===null){setError('Выберите корректное время в будущем.');return}
       const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review + schedule, draft === undefined ? undefined : {draft:chat.text.split('\n')[0]+'\n'+draft})
       if(result.status==='SCHEDULED')setStatus('Запланировано на '+new Date(when).toLocaleString('ru-RU'))
-      else setStatus((statuses[result.status] ?? result.status) + (result.duplicate ? ' · повтор не создавался' : ''))
+      else if (result.duplicate) {
+        setStatus(result.status === 'SENT' ? 'Уже опубликовано. Повтор не отправлен.' : (statuses[result.status] ?? result.status))
+        setAttempt(n => n + 1)
+      } else setStatus(statuses[result.status] ?? result.status)
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
@@ -130,7 +136,15 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       <option value="">Выберите чат Telegram</option>
       {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
     </select>}
-    {chat && <>
+    {delivery && <div role="status" className="space-y-2 rounded-lg border bg-secondary/40 p-4">
+      <p className="font-semibold">{delivery.status === 'SENT' ? 'Уже опубликовано' : statuses[delivery.status] ?? delivery.status}
+        {delivery.sent_at && ' · ' + new Date(delivery.sent_at).toLocaleString('ru-RU')}
+      </p>
+      {delivery.status === 'SENT' && channel && delivery.message_id &&
+        <a className="inline-block text-primary underline" href={`https://t.me/c/${channel}/${delivery.message_id}`} target="_blank" rel="noopener noreferrer">Открыть пост в Telegram ↗</a>}
+      {delivery.status !== 'SENT' && <Button variant="outline" onClick={() => { setError(''); setAttempt(n => n+1) }}>Обновить статус</Button>}
+    </div>}
+    {chat && !delivery && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-muted-foreground">{chat.priority?'CVSS ≥ 7 + сводка · ручная отправка сразу':chat.live?'Все новые CVE · напрямую':chat.review?'С подтверждением':'Прямая отправка'}</span>
         <select aria-label="Обои Telegram" className="rounded-lg border bg-card px-3" value={wall} onChange={e=>setWall(e.target.value)}>
@@ -162,11 +176,12 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
         <button disabled={busy||!!status} className="mt-2 text-primary" onClick={()=>setWhen('')}>Очистить дату</button>
         <p className="mt-2 text-muted-foreground">Тихие часы могут сдвинуть отправку. Если карточка изменится, пост будет заблокирован.</p>
       </details>}
+      {post.length > 4000 && <p role="alert">Сократите пост на {post.length - 4000} символов.</p>}
       <Button className="w-full" disabled={busy || !!status || post.length>4000} onClick={send}>
         {busy ? 'Обработка…' : chat.review ? 'На модерацию' : when ? 'Запланировать' : 'Отправить пост'}
       </Button>
     </>}
-    {status && <p role="status">{status}</p>}
+    {!delivery && status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
   </section>
 }

@@ -230,7 +230,7 @@ test('responsive live composer edits a local translation and sends once',async({
     if(path.endsWith('/telegram/translate'))return reply({text:card.cve_id+'\n🔵 Перевод',changed:true})
     if(path.endsWith('/telegram')){
       if(req.method()==='POST'){sent.push(req.postDataJSON());return reply({status:'SENT'})}
-      return reply([{id:'1',telegram_id:'-1',title:'Team',version:1,live:true,review:false,text:card.cve_id+'\n🔵 Test'}])
+      return reply([{id:'1',telegram_id:'-10012345678',delivery:sent.length?{status:'SENT',message_id:27,sent_at:'2026-12-28T00:20:45Z'}:undefined,title:'Team',version:1,live:true,review:false,text:card.cve_id+'\n🔵 Test'}])
     }
     return reply([])
   })
@@ -257,6 +257,12 @@ test('responsive live composer edits a local translation and sends once',async({
   await expect(page.locator('.tg-message blockquote')).toContainText('Исправлено')
   await page.getByRole('button',{name:'Отправить пост',exact:true}).click()
   await expect(page.getByText('Пост отправлен',{exact:true})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button',{name:card.cve_id,exact:true}).click()
+  await expect(page.getByText(/Уже опубликовано/)).toBeVisible()
+  await expect(page.getByRole('link',{name:/Открыть пост в Telegram/})).toHaveAttribute('href','https://t.me/c/12345678/27')
+  await expect(page.getByRole('button',{name:'Отправить пост',exact:true})).toHaveCount(0)
   expect(sent).toEqual([{draft:card.cve_id+'\n🔵 Исправлено'}])
 })
 

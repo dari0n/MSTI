@@ -282,7 +282,8 @@ async def test_category_and_vendor_only_filters(app):
         ]
 
 
-async def test_manual_post_and_toggle(app, client, admin_auth, monkeypatch):
+@pytest.mark.parametrize(("mode", "score"), [("AUTOMATIC", 8), ("PRIORITY_CVE", 2.3)])
+async def test_manual_post_and_toggle(app, client, admin_auth, monkeypatch, mode, score):
     from app.services import publisher
 
     bot = FakeBot()
@@ -302,21 +303,27 @@ async def test_manual_post_and_toggle(app, client, admin_auth, monkeypatch):
 
     await toggle(False)
     async with app.state.sessionmaker() as db:
-        chat = _chat(-100333, "Engineering", [])
+        chat = _chat(-100333, "Engineering", [], mode=mode)
         db.add(chat)
-        record = await _ingest(db, "CVE-2099-0031", 8, [], summary="a_b [unsafe](x)!")
+        record = await _ingest(db, "CVE-2099-0031", score, [], summary="a_b [unsafe](x)!")
         await db.commit()
         assert not await db.scalar(select(Publication))
         path = f"/api/v1/vulnerabilities/{record.id}/telegram"
         options = (await client.get(path)).json()
         assert options[0]["title"] == "Engineering"
+        assert "delivery" not in options[0]
         url = path + f"?chat_id={chat.id}&version="
         assert (await client.post(url + "999", headers=admin_auth)).status_code == 409
         url += str(record.version)
         assert (await client.post(url)).status_code == 403
         assert (await client.post(url, headers=admin_auth)).json() == {"status": "SENT"}
         assert (await client.post(url, headers=admin_auth)).json()["duplicate"]
+        delivery = (await client.get(path)).json()[0]["delivery"]
+        assert delivery["status"] == "SENT" and delivery["message_id"] == 778
+        assert delivery["sent_at"].endswith(("Z", "+00:00"))
         assert len(bot.calls) == 1
+        if mode == "PRIORITY_CVE":
+            return
         assert bot.calls[0]["parse_mode"] == "MarkdownV2"
         assert r"a\_b \[unsafe\]\(x\)\!" in bot.calls[0]["text"]
         await toggle(True)
