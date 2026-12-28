@@ -8,6 +8,9 @@ from threading import Lock
 
 _LOCK = Lock()
 PROTECTED = re.compile(r"https?://\S+|(?:CVE|CWE|GHSA)-[\w-]+|\d+(?:[.,]\d+)*", re.I)
+LITERAL = re.compile(
+    r"(https?://\S+|(?:CVE|GHSA|CWE)-[\w-]+|[A-Za-z_][\w-]*(?:\.[\w-]+){2,}(?:/[\w./-]+)*|\x60[^\x60]+\x60)"
+)
 ENGLISH = re.compile(r"[a-zA-Z]{3,}")
 
 
@@ -39,15 +42,37 @@ def translate_line(line, folder):
     return prefix + decoded
 
 
+def translate_fragment(text, folder):
+    if not text.strip() or LITERAL.fullmatch(text):
+        return text
+    # Preserve surrounding whitespace when translating prose next to a link or ID.
+    core = text.strip()
+    parts = re.split(r"(?<=[.!?]) +", core)
+    translated = " ".join(translate_line(part, folder) for part in parts)
+    return text.replace(core, translated, 1)
+
+
 def translate(text, folder):
     # One model per worker. Split long English paragraphs at sentence boundaries.
     with _LOCK:
         lines = text.split("\n")
         for i, line in enumerate(lines):
-            if i == 0 or not line or "://" in line:
+            if (
+                i == 0
+                or not line
+                or line.startswith(
+                    ("Продукты:", "Затронутые версии:", "Официальный CVSS:", "Дата публикации:")
+                )
+            ):
                 continue
-            chunks = re.split(r"(?<=[.!?]) +", line)
-            lines[i] = " ".join(translate_line(part, folder) for part in chunks)
+            prefix, separator, body = line.partition(": ")
+            if separator and re.search("[А-Яа-яЁё]", prefix):
+                lead = prefix + separator
+            else:
+                lead, body = "", line
+            lines[i] = lead + "".join(
+                translate_fragment(part, folder) for part in LITERAL.split(body)
+            )
         result = "\n".join(lines)
         if result != text and "Машинный перевод · EN → RU" not in result:
             result += "\n\nМашинный перевод · EN → RU"

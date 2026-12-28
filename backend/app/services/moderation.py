@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 from app.core.errors import AppError, conflict, not_found
 from app.models.base import utcnow
 from app.models.moderation import ModerationHistory, ModerationItem
-from app.models.telegram import Publication, TelegramChat
+from app.models.telegram import Publication, TelegramChat, TelegramChatSettings
 from app.schemas.common import Page
 from app.schemas.moderation import (
     ModerationDetailOut,
@@ -24,11 +24,12 @@ from app.services.chats import (
     matches_vendor_product_filter,
 )
 
-MODERATION_STATUSES = {"PENDING", "APPROVED", "REJECTED"}
+MODERATION_STATUSES = {"PENDING", "APPROVED", "REJECTED", "ARCHIVED"}
 
 
 def moderation_to_out(item: ModerationItem, *, include_history: bool = False):
     payload = item.payload or {}
+    archived = item.status == "PENDING" and item.chat.settings.publication_mode == "LIVE_CVE"
     values = {
         "id": item.id,
         "chat_id": item.chat_id,
@@ -46,7 +47,7 @@ def moderation_to_out(item: ModerationItem, *, include_history: bool = False):
             for product in payload.get("matched_products") or []
         ],
         "text": str(payload.get("text") or ""),
-        "status": item.status,
+        "status": "ARCHIVED" if archived else item.status,
         "resource_version": item.version,
         "decided_by_user_id": item.decided_by_user_id,
         "decision_reason": item.decision_reason,
@@ -85,10 +86,15 @@ async def list_moderation_items(
             400,
             "INVALID_STATUS",
             "Invalid moderation status",
-            "Use PENDING, APPROVED or REJECTED",
+            "Use PENDING, ARCHIVED, APPROVED or REJECTED",
         )
     filters = []
-    if status is not None:
+    if status in {"PENDING", "ARCHIVED"}:
+        direct = TelegramChat.settings.has(TelegramChatSettings.publication_mode == "LIVE_CVE")
+        filters.extend(
+            [ModerationItem.status == "PENDING", direct if status == "ARCHIVED" else ~direct]
+        )
+    elif status is not None:
         filters.append(ModerationItem.status == status)
     if query_text and query_text.strip():
         term = query_text.strip()
@@ -191,6 +197,10 @@ async def approve_moderation_item(
     item = await _pending_item_for_update(db, item_id, expected_version)
     chat = await get_chat(db, item.chat_id, for_update=True)
     await assert_chat_can_receive(db, chat)
+    if chat.settings.publication_mode == "LIVE_CVE":
+        raise conflict(
+            "CHAT_CHANGED", "Чат перешёл на прямую отправку. Откройте актуальную карточку."
+        )
     _assert_current_filters(item, chat)
     delivery_key = (
         f"intelligence:{chat.id}:{item.vulnerability_id}:{item.vulnerability_revision}:{item.kind}"

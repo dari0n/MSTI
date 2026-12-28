@@ -249,3 +249,28 @@ test('responsive live composer edits a local translation and sends once',async({
   await expect(page.getByText('Пост отправлен',{exact:true})).toBeVisible()
   expect(sent).toEqual([{draft:card.cve_id+'\n🔵 Исправлено'}])
 })
+
+test('review dialog wraps long identifiers and keeps the footer accessible',async({page})=>{
+  const code='CVE-2099-4567'
+  const line='services.wordpress.activatePlugin/'.repeat(50)
+  const item={id:'abc',subject:code,title:line,chat_title:'Team',status:'PENDING',reason_code:'APPROVAL_REQUIRED',severity:'HIGH',history:[],matched_products:[],created_at:'2026-12-01T08:00:00Z',text:code+'\n🔵 '+line+'\nhttps://example.org/'+line}
+  await page.route('**/api/v1/**',route=>{
+    const path=new URL(route.request().url()).pathname
+    const reply=json=>route.fulfill({json})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/moderation'))return reply({items:[item],total:1})
+    if(path.endsWith('/moderation/abc'))return reply(item)
+    return reply([])
+  })
+  await page.goto(base+'/moderation')
+  await page.locator('.review-row').click()
+  await page.getByText('Показать сообщение целиком').click()
+  await expect(page.locator('.tg-message')).toContainText(line)
+  for(const width of [320,390,768,1440]){
+    await page.setViewportSize({width,height:640})
+    const modal=page.locator('.review-dialog')
+    await expect(modal).toBeVisible()
+    await expect(page.getByRole('button',{name:'Одобрить',exact:true})).toBeInViewport()
+    expect(await modal.evaluate(el=>[el,...el.querySelectorAll('.review-scroll,.tg-message,.review-actions')].every(n=>n.scrollWidth<=n.clientWidth+1))).toBe(true)
+  }
+})

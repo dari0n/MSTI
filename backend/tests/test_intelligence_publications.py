@@ -770,3 +770,84 @@ async def test_live_manual_no_score(app, client, admin_auth, monkeypatch):
         assert (await client.post(url, json=body, headers=admin_auth)).json()["status"] == "SENT"
         assert (await client.post(url, json=body, headers=admin_auth)).json()["duplicate"]
         assert len(bot.calls) == 1 and ">🔵 Тест" in bot.calls[0]["text"]
+
+
+async def test_automatic_cvss_notifications(app, monkeypatch):
+    from app.services import translation
+
+    async def fake_translate(text, folder):
+        return text.replace("Original notice", "Переведённый текст")
+
+    monkeypatch.setattr(app.state.settings, "translation_dir", "fixture")
+    monkeypatch.setattr(translation, "translate_post", fake_translate)
+    async with app.state.sessionmaker() as db:
+        bot = FakeBot()
+        chat = _chat(-33004, "News", [], mode="LIVE_CVE")
+        chat.settings.edit_updates = True
+        db.add(chat)
+
+        async def update(score, summary):
+            await _ingest(db, "CVE-2099-5555", score, [], summary=summary)
+            await db.commit()
+            return (
+                await db.scalars(select(Publication).where(Publication.status == "PENDING"))
+            ).all()
+
+        async def send(post):
+            assert (
+                await deliver_publication(db, app.state.settings, post.id, bot=bot)
+            ).status == "SENT"
+            return bot.calls[-1]["text"]
+
+        (first,) = await update(None, "Original notice")
+        text = await send(first)
+        assert "Новая уязвимость" in text and "Переведённый текст" in text
+        (second,) = await update(7.1, "Score added")
+        assert "Опубликована оценка" in await send(second)
+        assert not await update(7.1, "Text only")
+        (third,) = await update(8.0, "Score changed")
+        (newest,) = await update(9.1, "Score changed again")
+        assert third.id == newest.id
+        assert "7.1 → 9.1" in (await send(newest)).replace("\\", "")
+        assert len(bot.calls) == 3
+        await update(6.2, "Temporary change")
+        assert not await update(9.1, "Reverted")
+        (fourth,) = await update(6.0, "Changed again")
+        chat.settings.edit_updates = False
+        await db.commit()
+        assert (
+            await deliver_publication(db, app.state.settings, fourth.id, bot=bot)
+        ).status == "BLOCKED"
+
+
+async def test_live_pending_score_and_short_text(app):
+    from app.services.intelligence_publications import short_description
+
+    assert len(short_description("word " * 200)) < 465
+    assert "a" * 100 not in short_description("Example " + "a" * 150)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-33005, "News", [], mode="LIVE_CVE")
+        chat.settings.edit_updates = True
+        db.add(chat)
+        await _ingest(db, "CVE-2099-5556", None, [])
+        await _ingest(db, "CVE-2099-5556", 9.0, [], summary="New score")
+        await db.commit()
+        (post,) = (await db.scalars(select(Publication))).all()
+        assert post.payload["event"] == "new"
+        assert "9.0" in post.payload["text"]
+
+
+def test_translation_preserves_version_context(monkeypatch):
+    from app.services import translation as tr
+
+    calls = []
+
+    def capture(text, folder):
+        calls.append(text)
+        return text
+
+    monkeypatch.setattr(tr, "translate_line", capture)
+    text = "News\n🔵 Affected up to 2.32.0. See services.wordpress.activatePlugin and https://example.org/123"
+    assert tr.translate(text, "fake") == text
+    assert calls[0] == "🔵 Affected up to 2.32.0."
+    assert all("services.wordpress" not in line and "https://" not in line for line in calls)

@@ -103,6 +103,8 @@ async def deliver_publication(
     blocked_reason = _block_reason(chat, globally_enabled)
     live = publication.payload.get("live_cve")
     expected_mode = "LIVE_CVE" if live else "AUTOMATIC"
+    if publication.payload.get("event") == "score" and not chat.settings.edit_updates:
+        blocked_reason = "CVSS notifications disabled"
     if live and chat.settings.publication_mode != expected_mode:
         blocked_reason = "Chat mode changed"
     if (
@@ -186,10 +188,16 @@ async def deliver_publication(
         if active_bot is None:
             active_bot = Bot(token=settings.telegram_bot_token)
         text = publication.payload["text"]
-        if publication.payload.get("translate_ru"):
+        if (
+            publication.kind == "VULNERABILITY_ALERT"
+            and chat.settings.language == "ru"
+            and settings.translation_dir
+        ):
             from app.services.translation import translate_post
 
             text = await translate_post(text, settings.translation_dir)
+            if text != publication.payload["text"]:
+                publication.payload = {**publication.payload, "text": text, "translated": True}
         options = {}
         if ".onion" in text.lower():
             options["disable_web_page_preview"] = True

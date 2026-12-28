@@ -5,7 +5,7 @@ const labels: Record<string, string> = {
   FAILED: 'Ошибка', BLOCKED: 'Заблокировано', ENABLED: 'Разрешён', DISABLED: 'Отключён',
   QUEUED: 'В очереди', RUNNING: 'Выполняется', SUCCEEDED: 'Завершено',
   HEALTHY: 'Работает', ERROR: 'Ошибка', NEVER_RUN: 'Не запускался',
-  APPROVED: 'Одобрено', REJECTED: 'Отклонено',
+  ARCHIVED: 'Архив', APPROVED: 'Одобрено', REJECTED: 'Отклонено',
 }
 
 export function StatusBadge({ status }: { status: string }) {

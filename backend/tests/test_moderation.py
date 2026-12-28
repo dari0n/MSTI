@@ -363,3 +363,28 @@ async def test_moderation_outbox_race(app, monkeypatch, existing):
             await db.rollback()
             assert await db.scalar(select(ModerationItem.status)) == "PENDING"
             assert not await db.scalar(select(Publication))
+
+
+async def test_direct_channel_archives_old_queue(app, client, admin_auth):
+    from app.services.dashboard import get_dashboard_summary
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-1008123)
+        db.add(chat)
+        await _ingest(db, "CVE-2099-8181", 9.8)
+        await db.commit()
+        item = await db.scalar(select(ModerationItem))
+        chat.settings.publication_mode = "LIVE_CVE"
+        await db.commit()
+        assert not (await get_dashboard_summary(db))["moderation_pending"]
+        path = "/api/v1/moderation"
+        assert not (await client.get(path)).json()["items"]
+        archive = (await client.get(path + "?status=ARCHIVED")).json()
+        assert archive["items"][0]["status"] == "ARCHIVED"
+        response = await client.post(
+            f"{path}/{item.id}/approve",
+            headers={**admin_auth, "If-Match": f'"{item.version}"'},
+            json={"reason": "obsoleted queue entry"},
+        )
+        assert response.status_code == 409
+        assert not await db.scalar(select(Publication))

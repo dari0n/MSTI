@@ -138,7 +138,7 @@ export interface ModerationItem {
   reason_code: 'APPROVAL_REQUIRED' | 'MISSING_CVSS' | 'INVALID_CVSS'
   matched_products: VendorProduct[]
   text: string
-  status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ARCHIVED'
   resource_version: number
   decided_by_user_id: string | null
   decision_reason: string | null

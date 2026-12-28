@@ -1,3 +1,4 @@
+import re
 from datetime import UTC
 from uuid import UUID
 
@@ -126,6 +127,21 @@ def _range_label(product: AffectedProduct) -> str | None:
     return "; ".join(labels) or None
 
 
+def short_description(text: str) -> str:
+    """Keep complete introductory sentences and leave full evidence in the card."""
+    text = " ".join(text.split())
+    text = re.sub(r"\S{96,}", "[…]", text)
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZА-ЯЁ])", text)
+    result = sentences[0]
+    for sentence in sentences[1:3]:
+        if len(result) + len(sentence) > 460:
+            break
+        result += " " + sentence
+    if len(result) > 460:
+        return result[:460].rsplit(" ", 1)[0] + "…"
+    return result
+
+
 def render_vulnerability_alert(
     vulnerability: Vulnerability,
     products: list[AffectedProduct],
@@ -164,11 +180,18 @@ def render_vulnerability_alert(
     if source_urls:
         fields["sources"] = "Источники:\n" + "\n".join(source_urls[:3])
     if not template:
-        if fields["title"].strip() in {identifier, vulnerability.canonical_summary}:
+        title = fields["title"].removeprefix(identifier).lstrip(": —-")
+        if (
+            not title
+            or (vulnerability.canonical_summary or "").startswith(title.rstrip("…"))
+            or (len(title) > 120 and "summary" in fields)
+        ):
             fields.pop("title")
+        else:
+            fields["title"] = title
         if "summary" in fields:
-            fields["summary"] = fields["summary"].replace(
-                "Описание источника:\n", "Описание источника:\n🔵 ", 1
+            fields["summary"] = "Описание источника:\n🔵 " + short_description(
+                vulnerability.canonical_summary
             )
         template = (
             "{heading}\n\n{title}\n\n{products}\n\n{cvss}\n\n{summary}"
@@ -263,6 +286,7 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
                 settings.post_template,
             )
             payload["live_cve"] = True
+            payload["links"] = publication_links(source_urls)[:3]
             yield chat, payload, False
             continue
         if severity is not None and severity not in settings.severity_filter:
@@ -284,6 +308,7 @@ async def enqueue_vulnerability_notifications(
     vulnerability: Vulnerability,
     *,
     first_seen: bool = False,
+    previous_score: float | None = None,
     target: UUID | None = None,
     actor: UUID | None = None,
     draft: str | None = None,
@@ -293,13 +318,64 @@ async def enqueue_vulnerability_notifications(
     async for chat, payload, requires_review in candidates(db, vulnerability, target):
         pending = None
         if payload.get("live_cve") and target is None:
-            if (
-                not automatic
-                or not vulnerability.cve
-                or not CVE_ID_PATTERN.fullmatch(vulnerability.cve.cve_id)
-            ):
+            cve = vulnerability.cve
+            if not cve or not CVE_ID_PATTERN.fullmatch(cve.cve_id):
                 continue
-        if not requires_review and not (target or automatic):
+            score = float(cve.cvss_score) if payload["severity"] else None
+            if not automatic:
+                if (
+                    not chat.settings.edit_updates
+                    or score is None
+                    or score == previous_score
+                    or not await auto_first_enabled(db)
+                ):
+                    continue
+                # Never overwrite an analyst's draft. Fold rapid changes into an unsent alert.
+                pending = await db.scalar(
+                    select(Publication)
+                    .where(
+                        Publication.chat_id == chat.id,
+                        Publication.kind == ALERT_KIND,
+                        Publication.status.in_(["PENDING", "RETRY_SCHEDULED"]),
+                        Publication.payload["vulnerability_id"].as_string()
+                        == str(vulnerability.id),
+                        Publication.payload["live_cve"].as_boolean().is_(True),
+                        Publication.payload["automatic_first"].as_boolean().is_(True),
+                    )
+                    .order_by(Publication.created_at.desc())
+                    .limit(1)
+                    .with_for_update()
+                )
+            if automatic or (pending and pending.payload.get("event") != "score"):
+                payload["event"] = "new"
+                if not chat.settings.post_template:
+                    badge = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🟢"}.get(
+                        payload["severity"], "🔵"
+                    )
+                    _, _, body = payload["text"].partition("\n")
+                    payload["text"] = f"{badge} Новая уязвимость · {cve.cve_id}\n{body}".replace(
+                        "Оценка CVSS отсутствует. Требуется проверка аналитика.",
+                        "CVSS пока не опубликован.",
+                    )
+            else:
+                before = pending.payload.get("before") if pending else previous_score
+                if before == score and pending:
+                    pending.status = "BLOCKED"
+                    pending.last_error = "CVSS reverted before delivery"
+                    continue
+                payload["event"] = "score"
+                payload["before"] = before
+                title = "Опубликована оценка CVSS" if before is None else "Изменилась оценка CVSS"
+                change = f"{before:.1f} → {score:.1f}" if before is not None else f"{score:.1f}"
+                version = f" · CVSS {cve.cvss_version}" if cve.cvss_version else ""
+                links = (
+                    "\n".join(payload["links"]) or f"https://www.cve.org/CVERecord?id={cve.cve_id}"
+                )
+                payload["text"] = (
+                    f"📊 {title} · {cve.cve_id}\n\n🔵 {change}{version} · {payload['severity']}"
+                    f"\n\nИсточники:\n{links[:3000]}"
+                )
+        elif not requires_review and not (target or automatic):
             if not chat.settings.edit_updates or not await auto_first_enabled(db):
                 continue
             original = await db.scalar(
@@ -345,7 +421,7 @@ async def enqueue_vulnerability_notifications(
                 ModerationItem.kind == ALERT_KIND,
             )
         )
-        if existing_item is not None:
+        if existing_item is not None and not (payload.get("live_cve") and target):
             continue
         if requires_review:
             reason_code = (
@@ -402,7 +478,7 @@ async def enqueue_vulnerability_notifications(
             if draft.splitlines()[0] != payload["text"].splitlines()[0]:
                 raise conflict("POST_HEADER", "Обновите карточку и сохраните исходный заголовок.")
             payload["text"] = draft
-        if payload.get("live_cve") and target is None and chat.settings.language == "ru":
+        if chat.settings.language == "ru":
             payload["translate_ru"] = True
         payload["automatic_first"] = target is None
         if pending:
@@ -459,6 +535,7 @@ async def post_options(db, vulnerability_id):
             "telegram_id": str(chat.telegram_chat_id),
             "review": review,
             "live": bool(payload.get("live_cve")),
+            "translate_ru": chat.settings.language == "ru",
             "text": payload["text"],
             "version": record.version,
         }

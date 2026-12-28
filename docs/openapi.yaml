@@ -1538,7 +1538,7 @@ paths:
       parameters:
         - name: status
           in: query
-          schema: {type: string, enum: [PENDING, APPROVED, REJECTED], default: PENDING}
+          schema: {type: string, enum: [PENDING, APPROVED, REJECTED, ARCHIVED], default: PENDING}
         - name: q
           in: query
           schema: {type: string, maxLength: 200}
@@ -2399,7 +2399,7 @@ components:
         reason_code: {type: string, enum: [APPROVAL_REQUIRED, MISSING_CVSS, INVALID_CVSS]}
         matched_products: {type: array, items: {$ref: '#/components/schemas/VendorProduct'}}
         text: {type: string, description: Exact Telegram text presented for review}
-        status: {type: string, enum: [PENDING, APPROVED, REJECTED]}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED, ARCHIVED]}
         resource_version: {type: integer, minimum: 1}
         decided_by_user_id: {type: [string, 'null'], format: uuid}
         decision_reason: {type: [string, 'null']}

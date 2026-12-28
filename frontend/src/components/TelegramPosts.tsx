@@ -56,7 +56,7 @@ export function AutoPosts() {
   </section>
 }
 
-type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; text: string; version: number }
+type Destination = { id: string; title: string; telegram_id: string; review: boolean; live?: boolean; translate_ru?: boolean; text: string; version: number }
 const statuses: Record<string,string> = {
   SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
   BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
@@ -139,6 +139,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
         </select>
       </div>
       <TelegramPreview title={chat.title} text={post} wall={wall} time={when.replace('T',' ')}/>
+      {chat.translate_ru && <p className="text-xs text-muted-foreground">При отправке английский текст переводится на русский. Если перевод недоступен, уйдёт оригинал.</p>}
       {!chat.review ? <>
         <div className="flex flex-wrap items-center gap-2">
           {original===undefined?<Button variant="outline" disabled={busy||!!status} onClick={translate}>Перевести на русский</Button>

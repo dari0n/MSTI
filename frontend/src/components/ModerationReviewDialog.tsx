@@ -1,5 +1,6 @@
 'use client'
 
+import { TelegramPreview } from './TelegramPreview'
 import { Severity } from '@/components/Risk'
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, LoaderCircle, X } from 'lucide-react'
@@ -31,6 +32,7 @@ interface Props {
 }
 
 export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecided }: Props) {
+  const [expanded,setExpanded]=useState(false)
   const [detail, setDetail] = useState<ModerationDetail | null>(null)
   const [loading, setLoading] = useState(Boolean(item))
   const [error, setError] = useState('')
@@ -55,7 +57,7 @@ export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecide
       { 'If-Match': `"${version}"` },
     )
     if (action === 'approve') {
-      toast.success(`Уведомление одобрено и добавлено в outbox: ${result.publication_id}`)
+      toast.success(`Публикация добавлена в очередь · ${result.publication_id}`)
     } else {
       toast.success('Материал отклонён без создания публикации')
     }
@@ -64,38 +66,53 @@ export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecide
   }
 
   const current = detail || item
+  const text=current?.text || ''
+  const long=text.length>620 || text.split('\n').length>18
+  const preview=long && !expanded ? Array.from(text).slice(0,490).join('').split('\n').slice(0,12).join('\n').trimEnd()+'…' : text
   return <>
     <Dialog open={Boolean(item) && !action} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto border-border bg-popover sm:max-w-3xl">
+      <DialogContent className="review-dialog sm:max-w-2xl">
         {current && <>
-          <DialogHeader>
-            <DialogTitle className="pr-8">{current.subject} · revision {current.vulnerability_revision}</DialogTitle>
-            <DialogDescription className="text-muted-foreground">{current.title}</DialogDescription>
+          <DialogHeader className="min-w-0 border-b px-5 py-4 pr-12 text-left">
+            <DialogTitle className="flex flex-wrap items-center gap-2">
+              <span className="mono">{current.subject}</span>
+              {current.severity && <Severity level={current.severity}/>}
+            </DialogTitle>
+            <DialogDescription>{current.chat_title} · {formatDate(current.created_at)}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-5 py-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={current.status} />
-              <span className="rounded-md border border-border bg-secondary/50 px-2.5 py-1 text-[11px] text-muted-foreground">{reasonLabels[current.reason_code] || current.reason_code}</span>
-              {current.severity ? <Severity level={current.severity} /> : <span className="rounded-md bg-secondary px-2.5 py-1 text-[11px] text-[#dfc77c]">Severity не назначен</span>}
+          <div className="review-scroll">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <StatusBadge status={current.status}/>
+              <span className="text-muted-foreground">{current.status==='ARCHIVED'?'Канал перешёл на прямую отправку':reasonLabels[current.reason_code] || current.reason_code}</span>
             </div>
-            {current.reason_code === 'MISSING_CVSS' && <div className="rounded-md border border-[#dfc77c]/30 bg-[#dfc77c]/[.06] p-3 text-xs leading-5 text-[#dfc77c]">Автоматический severity-фильтр не применялся. Одобрение означает ручное решение опубликовать запись без официального CVSS.</div>}
-            <div className="grid gap-3 text-xs sm:grid-cols-2">
-              <div className="rounded-md border border-border p-3"><div className="mb-1 text-muted-foreground">Чат получатель</div><div className="font-medium">{current.chat_title}</div><div className="mono mt-1 text-[11px] text-muted-foreground">{current.telegram_chat_id}</div></div>
-              <div className="rounded-md border border-border p-3"><div className="mb-1 text-muted-foreground">Добавлено</div><div>{formatDate(current.created_at)}</div><div className="mt-1 text-muted-foreground">Версия записи: {current.resource_version}</div></div>
-            </div>
-            <div><h3 className="field-label">Совпавшие продукты</h3>{current.matched_products.length ? <div className="flex flex-wrap gap-2">{current.matched_products.map((product) => <span key={`${product.vendor}/${product.product}`} className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs">{[product.vendor, product.product].filter(Boolean).join(' / ')}</span>)}</div> : <p className="text-xs text-muted-foreground">Продукты источником не указаны.</p>}</div>
-            <div><h3 className="field-label">Текст, который будет отправлен</h3><pre className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-4 font-sans text-xs leading-6 text-foreground">{current.text}</pre></div>
-            {current.decision_reason && <div className="rounded-md border border-border p-3 text-xs"><span className="text-muted-foreground">Причина решения: </span>{current.decision_reason}</div>}
-            {current.publication_id && <a href={`/chats`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">Outbox publication: {current.publication_id}<ExternalLink className="h-3 w-3" /></a>}
-            {loading && <div className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="h-4 w-4 animate-spin" />Загрузка истории…</div>}
+            <TelegramPreview title={current.chat_title} text={preview}/>
+            {long && <button className="w-full rounded-lg bg-secondary p-3 text-sm font-medium" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+              {expanded?'Свернуть сообщение':'Показать сообщение целиком'}
+            </button>}
+            <details className="rounded-xl border px-4 text-sm">
+              <summary className="cursor-pointer py-3 font-medium">Сведения и история · версия {current.vulnerability_revision}</summary>
+              <div className="space-y-3 pb-4">
+                <p>Telegram ID · {current.telegram_chat_id}</p>
+                {current.matched_products.length>0 && <p>{current.matched_products.map(product=>[product.vendor,product.product].filter(Boolean).join(' / ')).join(', ')}</p>}
+                {current.decision_reason && <p>{current.decision_reason}</p>}
+                {current.publication_id && <a href="/chats" className="inline-flex items-center gap-1 text-primary">История доставки <ExternalLink size={15}/></a>}
+                {detail?.history.map(entry=><div key={entry.id} className="border-t pt-2">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span>{historyLabels[entry.action] || entry.action}</span>
+                    <span className="text-muted-foreground">{formatDate(entry.created_at)}</span>
+                  </div>
+                  {entry.reason && entry.reason!==current.reason_code && <p>{reasonLabels[entry.reason] || entry.reason}</p>}
+                </div>)}
+              </div>
+            </details>
+            {loading && <LoaderCircle className="h-4 w-4 animate-spin"/>}
             {error && <p role="alert" className="text-sm text-[#f3a49e]">{error}</p>}
-            {detail?.history.length ? <div><h3 className="field-label">История решений</h3><div className="space-y-2">{detail.history.map((entry) => <div key={entry.id} className="rounded-md border border-border px-3 py-2 text-xs"><div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{historyLabels[entry.action] || entry.action}</span><span className="text-muted-foreground">{formatDate(entry.created_at)}</span></div>{entry.reason && <p className="mt-1 text-muted-foreground">{entry.reason}</p>}</div>)}</div></div> : null}
           </div>
-          <DialogFooter>
+          <DialogFooter className="review-actions">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Закрыть</Button>
             {current.status === 'PENDING' && canDecide && <>
               <Button type="button" variant="destructive" onClick={() => setAction('reject')}><X className="mr-2 h-4 w-4" />Отклонить</Button>
-              <Button type="button" onClick={() => setAction('approve')}><Check className="mr-2 h-4 w-4" />Одобрить публикацию</Button>
+              <Button type="button" onClick={() => setAction('approve')}><Check className="mr-2 h-4 w-4" />Одобрить</Button>
             </>}
           </DialogFooter>
         </>}
@@ -104,8 +121,8 @@ export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecide
     <ReasonDialog
       open={Boolean(action)}
       onOpenChange={(open) => !open && setAction(null)}
-      title={action === 'approve' ? 'Одобрить intelligence-уведомление?' : 'Отклонить intelligence-уведомление?'}
-      description={item ? `${item.subject} → ${item.chat_title}. ${action === 'approve' ? 'Перед созданием outbox повторно проверяются whitelist, kill switch и текущие фильтры чата.' : 'Публикация не будет создана.'} Причина сохранится в истории и аудите.` : ''}
+      title={action === 'approve' ? 'Одобрить публикацию?' : 'Отклонить публикацию?'}
+      description={item ? `${item.subject} → ${item.chat_title}. ${action === 'approve' ? 'Перед отправкой система проверит разрешения и фильтры канала.' : 'Публикация не будет создана.'} Причина сохранится в истории и аудите.` : ''}
       confirmLabel={action === 'approve' ? 'Одобрить' : 'Отклонить'}
       destructive={action === 'reject'}
       onConfirm={decide}

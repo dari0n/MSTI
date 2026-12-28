@@ -360,7 +360,9 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
 
     normalization_key = record.cve_id or record.external_id
     vulnerability = await db.scalar(
-        select(Vulnerability).where(Vulnerability.normalization_key == normalization_key)
+        select(Vulnerability)
+        .where(Vulnerability.normalization_key == normalization_key)
+        .with_for_update(of=Vulnerability)
     )
     linked_vulnerability = await db.scalar(
         select(Vulnerability)
@@ -396,6 +398,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     if changed:
         vulnerability.version += 1
     cve = vulnerability.cve
+    old_score = float(cve.cvss_score) if cve and cve.cvss_score is not None else None
     if cve is not None:
         authoritative = source.type in {"NVD_CVE", "CVE_ORG"}
         for field in ("published_at", "modified_at"):
@@ -507,7 +510,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
         from app.services.intelligence_publications import enqueue_vulnerability_notifications
 
         await enqueue_vulnerability_notifications(
-            db, vulnerability, first_seen=first_seen or promoted
+            db, vulnerability, first_seen=first_seen or promoted, previous_score=old_score
         )
     return created, changed and not created
 
