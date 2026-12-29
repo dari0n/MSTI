@@ -59,6 +59,7 @@ export function AutoPosts() {
 type Delivery = { status: string; sent_at?: string; message_id?: number }
 type Destination = { delivery?: Delivery; id: string; title: string; telegram_id: string; review: boolean; live?: boolean; priority?:boolean; translate_ru?: boolean; text: string; version: number }
 const statuses: Record<string,string> = {
+  UNKNOWN: 'Результат отправки неизвестен. Проверьте канал. Автоповтор отключён.',
   SENT: 'Пост отправлен', REVIEW: 'Пост на модерации', REJECTED: 'Пост отклонён модератором',
   BLOCKED: 'Отправка заблокирована', PENDING: 'Пост в очереди', SENDING: 'Идёт отправка',
   RETRY_SCHEDULED: 'Назначена повторная попытка', FAILED: 'Не удалось отправить. Проверьте историю доставки.',
@@ -117,7 +118,7 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       const result = await api.post<{status:string; duplicate?:boolean}>(path + '?chat_id=' + chat.id + '&version=' + version + '&review_only=' + chat.review + schedule, draft === undefined ? undefined : {draft:chat.text.split('\n')[0]+'\n'+draft})
       if(result.status==='SCHEDULED')setStatus('Запланировано на '+new Date(when).toLocaleString('ru-RU'))
       else if (result.duplicate) {
-        setStatus(result.status === 'SENT' ? 'Уже опубликовано. Повтор не отправлен.' : (statuses[result.status] ?? result.status))
+        setStatus(result.status === 'SENT' ? 'Отправлено в Telegram. Повтор не отправлен.' : (statuses[result.status] ?? result.status))
         setAttempt(n => n + 1)
       } else setStatus(statuses[result.status] ?? result.status)
     } catch (e) { setError(errorMessage(e)) }
@@ -137,11 +138,11 @@ export function TelegramPost({ id, version }: { id: string; version: number }) {
       {options.map(item => <option key={item.id} value={item.id}>{item.title} · {item.telegram_id}</option>)}
     </select>}
     {delivery && <div role="status" className="space-y-2 rounded-lg border bg-secondary/40 p-4">
-      <p className="font-semibold">{delivery.status === 'SENT' ? 'Уже опубликовано' : statuses[delivery.status] ?? delivery.status}
+      <p className="font-semibold">{delivery.status === 'SENT' ? 'Отправлено в Telegram' : statuses[delivery.status] ?? delivery.status}
         {delivery.sent_at && ' · ' + new Date(delivery.sent_at).toLocaleString('ru-RU')}
       </p>
       {delivery.status === 'SENT' && channel && delivery.message_id &&
-        <a className="inline-block text-primary underline" href={`https://t.me/c/${channel}/${delivery.message_id}`} target="_blank" rel="noopener noreferrer">Открыть пост в Telegram ↗</a>}
+        <a className="inline-block text-primary underline" href={`https://t.me/c/${channel}/${delivery.message_id}`} target="_blank" rel="noopener noreferrer">Проверить пост в Telegram ↗</a>}
       {delivery.status !== 'SENT' && <Button variant="outline" onClick={() => { setError(''); setAttempt(n => n+1) }}>Обновить статус</Button>}
     </div>}
     {chat && !delivery && <>

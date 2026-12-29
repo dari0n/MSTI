@@ -14,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utcnow
 
 
 class TelegramChat(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -102,5 +102,5 @@ class PublicationHistory(Base, UUIDPrimaryKeyMixin):
     telegram_error_code: Mapped[int | None] = mapped_column(Integer)
     redacted_error: Mapped[str | None] = mapped_column(Text)
     response_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     publication: Mapped[Publication] = relationship(back_populates="history")

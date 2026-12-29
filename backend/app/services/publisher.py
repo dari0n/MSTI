@@ -11,7 +11,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
 )
 from aiogram.utils.text_decorations import markdown_decoration as md_decoration
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -178,8 +178,23 @@ async def deliver_publication(
         await db.commit()
         return publication
 
-    publication.attempt_count += 1
-    publication.status = "SENDING"
+    # SQLite ignores FOR UPDATE. Claim the exact revision before contacting Telegram.
+    claimed = await db.execute(
+        update(Publication)
+        .where(
+            Publication.id == publication.id,
+            Publication.status == publication.status,
+            Publication.delivery_key == publication.delivery_key,
+            Publication.attempt_count == publication.attempt_count,
+            or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
+        )
+        .values(status="SENDING", attempt_count=publication.attempt_count + 1)
+        .returning(Publication.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    if claimed.scalar_one_or_none() is None:
+        await db.refresh(publication)
+        return publication
     history = PublicationHistory(
         publication_id=publication.id,
         attempt_number=publication.attempt_count,
@@ -187,6 +202,8 @@ async def deliver_publication(
         created_at=utcnow(),
     )
     db.add(history)
+    # A failed result commit must never put an accepted post back in the outbox.
+    await db.commit()
     owned_bot = bot is None
     active_bot = bot
     try:
@@ -246,17 +263,6 @@ async def deliver_publication(
             message = await active_bot.send_message(
                 chat_id=chat.telegram_chat_id, text=text, **options
             )
-        publication.status = "SENT"
-        publication.telegram_message_id = edit_id or message.message_id
-        publication.sent_at = utcnow()
-        publication.last_error = None
-        history.status = "SENT"
-        history.response_metadata = {"message_id": publication.telegram_message_id}
-        await _finish_operation(db, publication, "SUCCEEDED", None)
-        await db.commit()
-        logger.info(
-            "telegram.publication.sent", publication_id=str(publication.id), chat_id=str(chat.id)
-        )
     except TelegramRetryAfter as exc:
         publication.status = "RETRY_SCHEDULED"
         publication.next_attempt_at = utcnow() + timedelta(seconds=exc.retry_after)
@@ -292,6 +298,18 @@ async def deliver_publication(
             publication_id=str(publication.id),
             error=publication.last_error,
         )
+    else:
+        publication.status = "SENT"
+        publication.telegram_message_id = edit_id or message.message_id
+        publication.sent_at = utcnow()
+        publication.last_error = None
+        history.status = "SENT"
+        history.response_metadata = {"message_id": publication.telegram_message_id}
+        await _finish_operation(db, publication, "SUCCEEDED", None)
+        await db.commit()
+        logger.info(
+            "telegram.publication.sent", publication_id=str(publication.id), chat_id=str(chat.id)
+        )
     finally:
         if owned_bot and active_bot is not None:
             await active_bot.session.close()
@@ -314,6 +332,33 @@ async def _finish_operation(
 
 async def dispatch_pending(db: AsyncSession, settings: Settings) -> int:
     now = utcnow()
+    # A crashed worker may have sent the message. Never retry that attempt blindly.
+    stale = (
+        await db.scalars(
+            select(Publication)
+            .where(
+                Publication.status == "SENDING",
+                Publication.updated_at < now - timedelta(minutes=15),
+            )
+            .limit(settings.publisher_batch_size)
+            .with_for_update(skip_locked=True)
+        )
+    ).all()
+    for item in stale:
+        item.status = "UNKNOWN"
+        item.last_error = "Результат отправки неизвестен. Проверьте канал. Автоповтор отключён."
+        await db.execute(
+            update(PublicationHistory)
+            .where(
+                PublicationHistory.publication_id == item.id,
+                PublicationHistory.attempt_number == item.attempt_count,
+                PublicationHistory.status == "SENDING",
+            )
+            .values(status="UNKNOWN", redacted_error=item.last_error)
+        )
+        await _finish_operation(db, item, "FAILED", item.last_error)
+    if stale:
+        await db.commit()
     local, quiet = await schedule(db, now)
     enabled = await publishing_globally_enabled(db)
     if enabled:

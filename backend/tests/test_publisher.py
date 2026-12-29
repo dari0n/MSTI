@@ -171,3 +171,56 @@ async def test_global_stop_blocks_queued_requests(app):
         await db.commit()
         assert await dispatch_pending(db, app.state.settings) == 1
         assert await db.scalar(select(Publication.status)) == "BLOCKED"
+
+
+async def test_history_defaults_to_utc(app):
+    from uuid import UUID
+
+    from app.models.telegram import PublicationHistory
+
+    _, ref = await _prepare_publication(app)
+    async with app.state.sessionmaker() as db:
+        row = PublicationHistory(publication_id=UUID(str(ref)), attempt_number=1, status="SENDING")
+        db.add(row)
+        await db.flush()
+        assert row.created_at.utcoffset().total_seconds() == 0
+
+
+async def test_no_replay_after_result_commit_failure(app, monkeypatch):
+    from datetime import timedelta
+
+    import pytest
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    from app.models.base import utcnow
+    from app.models.telegram import PublicationHistory
+    from app.services.publisher import dispatch_pending
+
+    _, ref = await _prepare_publication(app)
+    bot = FakeBot()
+    async with app.state.sessionmaker() as db:
+        commit = db.commit
+
+        async def fail_after_send():
+            if bot.calls:
+                raise OperationalError("commit", {}, Exception("database unavailable"))
+            await commit()
+
+        monkeypatch.setattr(db, "commit", fail_after_send)
+        with pytest.raises(OperationalError):
+            await deliver_publication(db, app.state.settings, ref, bot=bot)
+        await db.rollback()
+
+    async with app.state.sessionmaker() as db:
+        pub = await deliver_publication(db, app.state.settings, ref, bot=bot)
+        assert pub.status == "SENDING"
+        assert await dispatch_pending(db, app.state.settings) == 0
+        pub.updated_at = utcnow() - timedelta(minutes=16)
+        await db.commit()
+        assert await dispatch_pending(db, app.state.settings) == 0
+        await db.refresh(pub)
+        assert pub.status == "UNKNOWN"
+        assert (await db.scalar(select(PublicationHistory))).status == "UNKNOWN"
+        await deliver_publication(db, app.state.settings, ref, bot=bot)
+        assert len(bot.calls) == 1
