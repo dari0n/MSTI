@@ -494,6 +494,8 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
                 continue
             identity = range_identity(normalized)
             key = (affected_product.id, identity)
+            if key in desired_identities:
+                continue
             desired_identities.add(key)
             if key not in ranges_by_identity:
                 db.add(

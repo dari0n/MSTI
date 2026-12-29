@@ -939,3 +939,21 @@ async def test_priority_brief_does_not_leak_english(app, monkeypatch):
         assert "through" not in bot.calls[0]["text"]
         assert "Рекомендуем" not in bot.calls[0]["text"]
         assert not result.payload["translated"]
+
+
+async def test_duplicate_ranges_within_one_source_batch(app):
+    from app.models.intelligence import AffectedVersionRange
+
+    async with app.state.sessionmaker() as db:
+        product = {"vendor": "Example", "product": "Fixture"}
+        first = {"status": "AFFECTED", "exact_versions": ["1"]}
+        second = {"status": "AFFECTED", "exact_versions": ["2"]}
+        products = [
+            {**product, "version_ranges": [first, first]},
+            {**product, "version_ranges": [first, second]},
+        ]
+        for _ in range(2):
+            await _ingest(db, "CVE-2099-8801", 4, products)
+            await db.commit()
+            ranges = (await db.scalars(select(AffectedVersionRange))).all()
+            assert sorted(row.exact_versions for row in ranges) == [["1"], ["2"]]
