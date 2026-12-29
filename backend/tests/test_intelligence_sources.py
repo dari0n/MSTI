@@ -159,3 +159,57 @@ async def test_live_github_global_advisory():
     assert result.status == 200
     assert any(record.cve_id == "CVE-2024-3094" for record in result.records)
     assert any(record.external_id == "GHSA-RXWQ-X6H5-X525" for record in result.records)
+
+
+async def test_source_without_health_and_reenabled_polling(app, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.connectors.builtin import FetchResult
+    from app.models.base import utcnow
+    from app.models.intelligence import Source
+    from app.schemas.intelligence import SourceUpdate
+    from app.services import intelligence as service
+
+    settings = app.state.settings
+    actor = app.state.test_admin["id"]
+    async with app.state.sessionmaker() as db:
+        assert await service.dispatch_due_sources(db, settings) == 0
+        source = Source(
+            name="Fixture",
+            type="NVD_CVE",
+            base_url="https://example.org",
+            enabled=True,
+            poll_interval_seconds=300,
+        )
+        db.add(source)
+        await db.commit()
+        assert service.source_config(settings, source) == {"results_per_page": 100}
+        await service.update_source(
+            db, settings, source.id, SourceUpdate(config={"results_per_page": 10}), actor
+        )
+        monkeypatch.setattr(
+            service.CONNECTORS["NVD_CVE"], "fetch", AsyncMock(return_value=FetchResult([], 200))
+        )
+        assert (await service.sync_source(db, settings, source.id)).status == "SUCCEEDED"
+        await service.update_source(
+            db, settings, source.id, SourceUpdate(poll_interval_seconds=60), actor
+        )
+        assert source.health.next_run_at.replace(tzinfo=utcnow().tzinfo) <= utcnow()
+
+
+async def test_existing_source_item_can_reference_two_distinct_cves(app):
+    from sqlalchemy import select
+
+    from app.connectors.builtin import NormalizedRecord
+    from app.models.intelligence import Source, Vulnerability
+    from app.services.intelligence import ingest_record
+
+    async with app.state.sessionmaker() as db:
+        src = Source(type="RSS_ATOM", name="Fixture", base_url="https://example.org")
+        db.add(src)
+        await db.flush()
+        ids = ["CVE-2099-1234", "CVE-2099-1235"]
+        for code in ids:
+            row = NormalizedRecord("shared", code, code, "summary", None, None, None, {"id": code})
+            await ingest_record(db, src, row)
+        assert sorted(await db.scalars(select(Vulnerability.normalization_key))) == ids

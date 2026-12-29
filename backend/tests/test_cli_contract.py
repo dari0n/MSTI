@@ -50,3 +50,39 @@ async def test_link_account(invoke, app):
     async with app.state.sessionmaker() as db:
         link = await db.scalar(select(TelegramUserLink))
         assert link.telegram_user_id == 987 and link.user_id == app.state.test_admin["id"]
+
+
+async def test_reset_missing_account_or_credential(invoke, app):
+    from sqlalchemy import delete
+
+    with pytest.raises(RuntimeError, match="User not found"):
+        await invoke("reset-mfa", "--email", "missing@example.org")
+    async with app.state.sessionmaker() as db:
+        await db.execute(delete(MFACredential))
+        await db.commit()
+    await invoke("reset-mfa", "--email", app.state.test_admin["email"])
+    async with app.state.sessionmaker() as db:
+        assert not (await db.scalar(select(MFACredential))).enabled
+
+
+async def test_admin_prompt(invoke, monkeypatch):
+    monkeypatch.delenv("MAILSEC_BOOTSTRAP_PASSWORD", raising=False)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "short")
+    with pytest.raises(RuntimeError, match="at least 12"):
+        await invoke("bootstrap-admin", "--email", "fixture@example.org")
+
+
+def test_cli_error_exit(monkeypatch, capsys):
+    import runpy
+
+    from app.core import config
+
+    def invalid_settings():
+        raise RuntimeError("missing configuration")
+
+    monkeypatch.setattr(config, "get_settings", invalid_settings)
+    monkeypatch.setattr(sys, "argv", ["mailsec", "reset-mfa", "--email", "missing@example.org"])
+    monkeypatch.delitem(sys.modules, "app.cli", raising=False)
+    with pytest.raises(SystemExit) as error:
+        runpy.run_module("app.cli", run_name="__main__")
+    assert error.value.code == 1 and "missing configuration" in capsys.readouterr().err

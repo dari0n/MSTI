@@ -351,6 +351,7 @@ async def create_test_publication(
         )
         if operation:
             return operation
+        raise conflict("OPERATION_MISSING", "Publication exists without its test operation")
     operation = Operation(
         kind="telegram.test", status="QUEUED", requested_by_user_id=actor_user_id, progress=0
     )

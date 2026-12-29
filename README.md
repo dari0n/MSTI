@@ -189,13 +189,15 @@ Next.js проксирует `/api` на `http://localhost:8000`; адрес м�
 cd backend
 ruff format --check app tests
 ruff check app tests
-pytest -m "not live" --cov=app --cov-branch --cov-fail-under=95
+python -m pytest -m "not live and not integration"
 ```
 
-Интеграционный PostgreSQL-тест пропускается без `MAILSEC_TEST_DATABASE_URL`:
+GitHub Actions проверяет 100% покрытия строк и ветвлений в `backend/app` на Python 3.12 и 3.14. Для такого же прогона локально нужна отдельная тестовая база PostgreSQL с применёнными миграциями. Укажите её адрес в `MAILSEC_TEST_DATABASE_URL`. Без этой переменной интеграционные тесты пропускаются.
 
 ```bash
-MAILSEC_TEST_DATABASE_URL='postgresql+asyncpg://mailsec:mailsec@localhost:5432/mailsec' pytest
+# Из каталога backend при активном виртуальном окружении
+MAILSEC_DATABASE_URL="${MAILSEC_TEST_DATABASE_URL:?Укажите адрес тестовой базы}" alembic upgrade head
+python -m pytest -m "not live" --cov=app --cov-branch --cov-fail-under=100 --cov-report=term-missing
 ```
 
 Live smoke-тесты CVE.org, GitHub, Red Hat API и RSS/Atom не входят в основной набор и выполняются отдельно:

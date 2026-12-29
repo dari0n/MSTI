@@ -123,7 +123,7 @@ def source_to_out(settings: Settings, source: Source) -> SourceOut:
 
 
 async def get_source(db: AsyncSession, source_id: UUID) -> Source:
-    source = await db.get(Source, source_id)
+    source = await db.scalar(select(Source).where(Source.id == source_id))
     if source is None:
         raise not_found("Source")
     return source

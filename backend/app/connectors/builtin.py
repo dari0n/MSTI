@@ -87,6 +87,11 @@ class ConnectorError(RuntimeError):
         self.status = status
 
 
+def _request_error(exc: httpx.HTTPError | ValueError) -> ConnectorError:
+    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+    return ConnectorError(f"{type(exc).__name__}: {str(exc)[:300]}", status)
+
+
 async def fetch_json(
     client: httpx.AsyncClient,
     url: str,
@@ -96,12 +101,10 @@ async def fetch_json(
     headers: dict | None = None,
     params: dict | None = None,
 ) -> tuple[Any, int, dict]:
-    last_error = "Request failed"
     for attempt in range(3):
         try:
             response = await client.request(method, url, json=json, headers=headers, params=params)
             if response.status_code == 429 or response.status_code >= 500:
-                last_error = f"Upstream HTTP {response.status_code}"
                 if attempt < 2:
                     try:
                         retry_after = min(float(response.headers.get("retry-after", 0)), 30.0)
@@ -114,14 +117,10 @@ async def fetch_json(
                 raise ConnectorError("Upstream response exceeds 20 MB", response.status_code)
             return response.json(), response.status_code, dict(response.headers)
         except (httpx.HTTPError, ValueError) as exc:
-            last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
-            if attempt == 2:
-                status = (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                )
-                raise ConnectorError(last_error, status) from exc
-            await asyncio.sleep(0.5 * (2**attempt))
-    raise ConnectorError(last_error)
+            failure = exc
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (2**attempt))
+    raise _request_error(failure) from failure
 
 
 async def fetch_text(
@@ -131,12 +130,10 @@ async def fetch_text(
     headers: dict | None = None,
     max_bytes: int = 5_000_000,
 ) -> tuple[str, int, dict]:
-    last_error = "Request failed"
     for attempt in range(3):
         try:
             response = await client.get(url, headers=headers)
             if response.status_code == 429 or response.status_code >= 500:
-                last_error = f"Upstream HTTP {response.status_code}"
                 if attempt < 2:
                     try:
                         retry_after = min(float(response.headers.get("retry-after", 0)), 30.0)
@@ -153,14 +150,10 @@ async def fetch_text(
                 )
             return response.text, response.status_code, dict(response.headers)
         except httpx.HTTPError as exc:
-            last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
-            if attempt == 2:
-                status = (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                )
-                raise ConnectorError(last_error, status) from exc
-            await asyncio.sleep(0.5 * (2**attempt))
-    raise ConnectorError(last_error)
+            failure = exc
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (2**attempt))
+    raise _request_error(failure) from failure
 
 
 class CISAConnector:

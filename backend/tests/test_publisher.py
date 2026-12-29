@@ -224,3 +224,28 @@ async def test_no_replay_after_result_commit_failure(app, monkeypatch):
         assert (await db.scalar(select(PublicationHistory))).status == "UNKNOWN"
         await deliver_publication(db, app.state.settings, ref, bot=bot)
         assert len(bot.calls) == 1
+
+
+async def test_delivery_losing_atomic_claim_never_sends(app, monkeypatch):
+    from sqlalchemy import Update, update
+
+    from app.models.telegram import Publication
+
+    _, ref = await _prepare_publication(app)
+    bot = FakeBot()
+    async with app.state.sessionmaker() as db:
+        execute = db.execute
+
+        async def intervening_claim(statement, *args, **kwargs):
+            if isinstance(statement, Update):
+                await execute(
+                    update(Publication)
+                    .values(status="SENDING", attempt_count=1)
+                    .execution_options(synchronize_session=False)
+                )
+            return await execute(statement, *args, **kwargs)
+
+        monkeypatch.setattr(db, "execute", intervening_claim)
+        result = await deliver_publication(db, app.state.settings, ref, bot=bot)
+        assert result.status == "SENDING" and result.attempt_count == 1
+        assert not bot.calls

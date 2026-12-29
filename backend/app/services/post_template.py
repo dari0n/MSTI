@@ -24,6 +24,10 @@ def validate_template(value: str) -> str:
 def render_template(template: str, fields: dict[str, str]) -> str:
     result = TOKEN.sub(lambda m: fields.get(m[1], ""), template or DEFAULT)
     result = re.sub(r"\n{3,}", "\n\n", result).strip()
-    if len(result) > 4000:
-        result = result[:3950].rstrip() + "\n…\nПолное описание доступно в MailSec Intelligence."
+    encoded = result.encode("utf-16-le")
+    if len(encoded) > 8000:
+        suffix = "\n…\nПолное описание доступно в MailSec Intelligence."
+        budget = 8000 - len(suffix.encode("utf-16-le"))
+        # Only the last surrogate pair can be incomplete at the cut.
+        result = encoded[:budget].decode("utf-16-le", errors="ignore").rstrip() + suffix
     return result

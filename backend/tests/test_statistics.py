@@ -69,7 +69,8 @@ def test_template():
             validate_template(bad)
 
 
-async def test_source_availability(app, client, admin_auth):
+@pytest.mark.parametrize("started", [True, False])
+async def test_source_availability(app, client, admin_auth, started):
     from app.models.intelligence import SourceHealth
 
     async with app.state.sessionmaker() as db:
@@ -78,6 +79,7 @@ async def test_source_availability(app, client, admin_auth):
             if i != 2:
                 s.health = SourceHealth(
                     status=state if i >= 4 else "HEALTHY",
+                    last_started_at=utcnow() if started else None,
                     last_success_at=utcnow() - timedelta(days=1 if i == 3 else 0),
                 )
             db.add(s)
@@ -149,3 +151,42 @@ async def test_manual_refresh_and_feed_modes(app, client, admin_auth):
     ]:
         response = await client.get("/api/v1/vulnerabilities", params={"q": term})
         assert response.json()["total"] == total
+
+
+async def test_sample_outside_window_and_duplicate_limits(app):
+    from app.services.statistics import heatmap, lifecycle, possible_duplicates
+
+    async with app.state.sessionmaker() as db:
+        src = Source(name="Fixture", type="CISA_KEV", base_url="https://example.org")
+        db.add(src)
+        await db.flush()
+        for n in range(7):
+            row = CISAConnector().normalize(
+                {"cveID": f"CVE-2025-200{n}", "dateAdded": "2025-02-01"}
+            )
+            row.url = "https://example.org/advisory/1"
+            await ingest_record(db, src, row)
+        row.external_id = "alternative-id"
+        await ingest_record(db, src, row)
+        await db.commit()
+        vid = await db.scalar(
+            select(Vulnerability.id).where(Vulnerability.normalization_key == row.cve_id)
+        )
+        assert len((await possible_duplicates(db, [vid]))[vid]) == 5
+        assert (
+            len(
+                [
+                    e
+                    for e in await lifecycle(db, vid)
+                    if e["source"] == "CISA_KEV" and "Добавлено" in e["label"]
+                ]
+            )
+            == 1
+        )
+        assert not (await heatmap(db, 7, [], 0, 10, True, "2000-01-01/critical"))["sample"]
+
+
+@pytest.mark.parametrize("symbol", ["я", "🔵"])
+def test_long_description_fits_telegram(symbol):
+    result = render_template("{summary}", {"summary": symbol * 4300})
+    assert len(result.encode("utf-16-le")) <= 8000 and "Полное описание" in result

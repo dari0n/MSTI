@@ -957,3 +957,210 @@ async def test_duplicate_ranges_within_one_source_batch(app):
             await db.commit()
             ranges = (await db.scalars(select(AffectedVersionRange))).all()
             assert sorted(row.exact_versions for row in ranges) == [["1"], ["2"]]
+
+
+def test_alert_limits_and_empty_ranges():
+    from app.models.intelligence import AffectedVersionRange
+    from app.services.hourly import digest_text
+    from app.services.intelligence_publications import _range_label, short_description
+
+    assert (
+        _range_label(SimpleNamespace(version_ranges=[AffectedVersionRange(status="AFFECTED")]))
+        is None
+    )
+    assert short_description("Start. Next " + "word " * 100) == "Start."
+    digest = digest_text(
+        {f"CVE-2099-{n}": {"event": "new", "score": 4.2} for n in range(1000, 1300)}
+    )
+    assert "Ещё " in digest and len(digest) < 4000
+
+
+async def test_manual_draft_constraints_and_non_cve(app, client, admin_auth):
+    from app.core.errors import AppError
+    from app.services.intelligence_publications import render_vulnerability_alert
+
+    async with app.state.sessionmaker() as db:
+        record = await _ingest(db, "CVE-2099-8712", 8.2, [])
+        await db.commit()
+        url = f"/api/v1/vulnerabilities/{record.id}/telegram/translate"
+        assert (
+            await client.post(url, json={"draft": "Test"}, headers=admin_auth)
+        ).status_code == 409
+        record.title = record.normalization_key + ": " + record.canonical_summary
+        assert (
+            render_vulnerability_alert(record, [], [], "HIGH").count(record.canonical_summary) == 1
+        )
+        chat = _chat(-998812, "English", [], mode="LIVE_CVE")
+        chat.settings.language = "en"
+        chat.settings.post_template = "{heading}\n{summary}"
+        db.add(chat)
+        await db.flush()
+        with pytest.raises(AppError) as error:
+            await enqueue_vulnerability_notifications(
+                db, record, target=chat.id, actor=app.state.test_admin["id"], draft="🔵" * 2001
+            )
+        assert error.value.code == "POST_SIZE"
+        posts = await enqueue_vulnerability_notifications(db, record, first_seen=True)
+        assert len(posts) == 1 and "translate_ru" not in posts[0].payload
+        assert "Новая уязвимость" not in posts[0].payload["text"]
+        await db.commit()
+        preview = await client.get(f"/api/v1/vulnerabilities/{record.id}/telegram")
+        assert preview.json()[0]["delivery"] == {
+            "status": "PENDING",
+            "sent_at": None,
+            "message_id": None,
+        }
+        source = await db.scalar(select(Source))
+        await ingest_record(
+            db,
+            source,
+            NormalizedRecord("GHSA-aaaa-bbbb-cccc", None, "Title", "Summary", None, None, None, {}),
+        )
+        assert await db.scalar(select(func.count(Publication.id))) == 1
+
+
+async def test_hourly_rollover_and_score_drop(app, monkeypatch):
+    from app.services import hourly
+
+    now = utcnow().replace(minute=10)
+    monkeypatch.setattr(hourly, "utcnow", lambda: now)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-998813, "News", [], mode=hourly.PRIORITY)
+        chat.settings.edit_updates = True
+        db.add(chat)
+        await _ingest(db, "CVE-2099-8720", 8.2, [])
+        await _ingest(db, "CVE-2099-8720", 4.0, [], summary="downgraded")
+        await db.commit()
+        individual = await db.scalar(select(Publication).where(Publication.kind != hourly.HOURLY))
+        assert individual.status == "BLOCKED"
+        now += timedelta(hours=1)
+        await hourly.route_priority(
+            db, chat, {"event": "score", "subject": "CVE-2099-8721"}, 5, None
+        )
+        payload = {"event": "score", "subject": "CVE-2099-8721"}
+        assert await hourly.route_priority(db, chat, payload, 6, None)
+        assert payload["event"] == "score"
+        assert (
+            await db.scalar(
+                select(func.count(Publication.id)).where(Publication.kind == hourly.HOURLY)
+            )
+            == 2
+        )
+
+
+@pytest.mark.parametrize(
+    ("mode", "kind", "payload", "reason"),
+    [
+        ("AUTOMATIC", "CVE_HOURLY", {}, "Hourly delivery disabled"),
+        ("PRIORITY_CVE", "CVE_HOURLY", {"entries": {}}, "All CVEs moved"),
+        ("AUTOMATIC", "VULNERABILITY_ALERT", {"live_cve": True}, "Chat mode changed"),
+    ],
+)
+async def test_stale_queue_items(app, mode, kind, payload, reason):
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-998814, "News", [], mode=mode)
+        db.add(chat)
+        await db.flush()
+        item = Publication(
+            chat_id=chat.id, kind=kind, payload=payload, delivery_key="stale", status="PENDING"
+        )
+        db.add(item)
+        await db.commit()
+        bot = FakeBot()
+        result = await deliver_publication(db, app.state.settings, item.id, bot=bot)
+        assert not bot.calls and result.status == "BLOCKED" and reason in result.last_error
+
+
+async def test_brief_translation_with_onion_link(app, monkeypatch):
+    async with app.state.sessionmaker() as db:
+        monkeypatch.setattr(app.state.settings, "translation_dir", "fixture")
+        chat = _chat(-998815, "News", [], mode="PRIORITY_CVE")
+        db.add(chat)
+        await _ingest(
+            db,
+            "CVE-2099-8722",
+            8.5,
+            [],
+            summary="App before 3.4 contains a denial of service vulnerability.",
+        )
+        await db.commit()
+        item = await db.scalar(select(Publication))
+        item.payload = {**item.payload, "text": item.payload["text"] + "\nhttp://test.onion"}
+        await db.commit()
+        bot = FakeBot()
+        await deliver_publication(db, app.state.settings, item.id, bot=bot)
+        assert (
+            bot.calls[0]["disable_web_page_preview"]
+            and "отказ в обслуживании" in bot.calls[0]["text"]
+        )
+
+
+@pytest.mark.parametrize("mode", ["AUTOMATIC", "APPROVAL_REQUIRED"])
+async def test_concurrent_inserts_keep_one_row(app, monkeypatch, mode):
+    from app.models.moderation import ModerationItem
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-998816, "News", [], mode=mode)
+        db.add(chat)
+        record = await _ingest(db, "CVE-2099-8723", 8.5, [])
+        await db.commit()
+        model = Publication if mode == "AUTOMATIC" else ModerationItem
+        scalar = db.scalar
+
+        # Reproduce the pre-insert read of a worker that has not yet seen the winner.
+        async def stale_read(stmt, *args, **kwargs):
+            if stmt.column_descriptions[0]["expr"] is model.id:
+                return None
+            return await scalar(stmt, *args, **kwargs)
+
+        monkeypatch.setattr(db, "scalar", stale_read)
+        assert not await enqueue_vulnerability_notifications(db, record, first_seen=True)
+        assert await scalar(select(func.count(model.id))) == 1
+
+
+@pytest.mark.parametrize("already_created", [True, False])
+async def test_digest_conflicts_only_suppress_duplicate_keys(app, monkeypatch, already_created):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.telegram_schedule import DIGEST, queue_digests
+
+    async with app.state.sessionmaker() as db:
+        now = utcnow()
+        chat = _chat(-998817, "Digest", [])
+        chat.settings.daily_at = "00:00"
+        db.add(chat)
+        await db.flush()
+        db.add(
+            Publication(
+                chat_id=chat.id,
+                delivery_key="old",
+                kind="VULNERABILITY_ALERT",
+                payload={"subject": "CVE-2099-8724"},
+                status="SENT",
+                sent_at=now - timedelta(days=1),
+            )
+        )
+        await db.commit()
+        scalar = db.scalar
+        if already_created:
+            await queue_digests(db, now)
+            await db.commit()
+
+            async def miss_first(stmt):
+                monkeypatch.setattr(db, "scalar", scalar)
+                return None
+
+            monkeypatch.setattr(db, "scalar", miss_first)
+            await queue_digests(db, now)
+            assert (
+                await scalar(select(func.count(Publication.id)).where(Publication.kind == DIGEST))
+                == 1
+            )
+        else:
+
+            async def fail_insert():
+                raise IntegrityError("insert", {}, Exception("storage constraint"))
+
+            monkeypatch.setattr(db, "flush", fail_insert)
+            with pytest.raises(IntegrityError):
+                await queue_digests(db, now)

@@ -120,7 +120,7 @@ async def run() -> None:
             elif args.command == "reset-mfa":
                 await reset_user_mfa(db, args.email)
                 print("MFA reset. All sessions revoked; enrollment is required at next login.")
-            elif args.command == "link-telegram-user":
+            else:  # argparse requires one of the three registered commands
                 user = await db.scalar(
                     select(User).where(User.email == normalize_email(args.email))
                 )

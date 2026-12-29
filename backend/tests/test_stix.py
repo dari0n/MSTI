@@ -136,6 +136,13 @@ async def test_evidence(client, admin_auth, app):
     evidence = (await client.get(LIST)).json()["items"][0]["evidence"]
     assert evidence[0]["url"].startswith("https://www.cisa.gov/")
     assert evidence[0]["cve"] == match["id"]
+    from app.models.intelligence import SourceItem
+
+    async with app.state.sessionmaker() as db:
+        item = await db.scalar(select(SourceItem))
+        item.canonical_url = None
+        await db.commit()
+    assert not (await client.get(LIST)).json()["items"][0]["evidence"]
     assert (await client.get(LIST + "?scope=no_cve")).json()["total"] == 0
     assert match == {"id": "CVE-2024-3094", "sources": ["CISA_KEV"], "kev": True}
 
@@ -303,3 +310,38 @@ async def test_signal_suggestions_and_fixes(client, admin_auth, app):
     assert not found["matches"]
     assert [v["id"] for v in found["suggestions"]] == ["CVE-2025-1111"]
     assert results[known["id"]]["fixes"]["CVE-2025-1111"][0]["product"] == "Postfix"
+
+
+async def test_repeated_review_and_non_notifying_decision(client, admin_auth):
+    entry = report()
+    path = LIST + "/" + entry["id"]
+    params = {"modified": DATE, "decision": "investigate", "revision": 1}
+    assert (
+        await client.post(path + "/decision", params=params, headers=admin_auth)
+    ).status_code == 404
+    res = await client.post(IMPORT, json=bundle(entry, obj("indicator")), headers=admin_auth)
+    assert res.json()["created"] == 1
+    for revision in (1, 2):
+        res = await client.post(
+            path + "/decision", params=params | {"revision": revision}, headers=admin_auth
+        )
+        assert res.json() == {"revision": 2, "decision": "investigate"}
+        res = await client.post(path + "/review", params={"modified": DATE}, headers=admin_auth)
+        assert res.json() == {"reviewed": True}
+
+
+async def test_concurrent_bundle_conflict(client, admin_auth, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.api.routes import stix
+
+    monkeypatch.setattr(
+        stix,
+        "add_audit",
+        AsyncMock(side_effect=IntegrityError("insert", {}, Exception("duplicate"))),
+    )
+    res = await client.post(IMPORT, json=bundle(report()), headers=admin_auth)
+    assert res.status_code == 409
+    assert (await client.get(LIST)).json()["total"] == 0
