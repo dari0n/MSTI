@@ -83,9 +83,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   async function signOut() {
     try { await logout() } catch (error) { toast.error(errorMessage(error)) }
   }
+  const revision = process.env.NEXT_PUBLIC_MSTI_REVISION
   const account = <div className="flex items-center gap-2 border-t p-4">
     <div className="min-w-0 flex-1"><p className="truncate text-xs">{user?.email}</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">{user?.roles.join(', ')}</p></div>
+      <p className="mt-1 text-[11px] text-muted-foreground">{user?.roles.join(', ')}</p>
+      {revision && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={revision}>
+        Сборка {revision.slice(0, 8)}
+      </p>}
+    </div>
     <button onClick={signOut} className="table-button" title="Выйти из системы" aria-label="Выйти из системы"><LogOut size={17} /></button>
   </div>
   return <div className="min-h-dvh md:flex">

@@ -183,6 +183,10 @@ npm run dev -- --hostname 0.0.0.0 --port 7100
 
 Next.js проксирует `/api` на `http://localhost:8000`; адрес можно изменить через `API_INTERNAL_URL`.
 
+## Обновления
+
+[Автообновление локальной установки на Mac](docs/local-updates.md) после успешного GitHub Actions. В инструкции описаны проверка версии, пауза и откат.
+
 ## Проверки
 
 ```bash
