@@ -13,7 +13,12 @@ HOURLY = "CVE_HOURLY"
 
 
 def digest_text(entries):
-    lines = [f"Сводка за час · {len(entries)} CVE", ""]
+    new = sum(entry["event"] == "new" for entry in entries.values())
+    lines = [
+        f"Сводка за час · {len(entries)} CVE",
+        f"Новых: {new} · Обновлений CVSS: {len(entries) - new}",
+        "",
+    ]
     ordered = sorted(
         entries.items(),
         key=lambda row: row[1]["score"] if row[1]["score"] is not None else -1,
@@ -22,8 +27,13 @@ def digest_text(entries):
     for i, (subject, entry) in enumerate(ordered):
         score = entry["score"]
         rating = f"CVSS {score:.1f}" if score is not None else "без оценки"
-        prefix = "Обновление · " if entry["event"] == "score" else ""
-        line = f"• {prefix}{subject} · {rating}"
+        if entry["event"] == "score":
+            before = entry.get("before")
+            if before is not None:
+                rating = f"CVSS {before:.1f} → {score:.1f}"
+            else:
+                rating = "Опубликован " + rating if "before" in entry else "Обновление · " + rating
+        line = f"• {subject} · {rating}"
         if sum(map(len, lines)) + len(lines) + len(line) > 3780:
             lines.append(f"Ещё {len(entries) - i} в ленте MSTI.")
             break
@@ -59,9 +69,18 @@ async def route_priority(db, chat, payload, score, pending):
         if old:
             if old["event"] == "new":
                 payload["event"] = "new"
+            elif "before" in old:
+                payload["before"] = old["before"]
             row.payload = {**row.payload, "entries": entries, "text": digest_text(entries)}
         if row.delivery_key == key:
             digest = row
+    # A round trip across the threshold must not produce a phantom update.
+    if payload["event"] == "score" and payload.get("before") == score and score is not None:
+        if pending:
+            pending.status = "BLOCKED"
+            pending.last_error = "CVSS reverted before delivery"
+        await db.flush()
+        return True
     if not low:
         return False
     if pending:
@@ -78,7 +97,10 @@ async def route_priority(db, chat, payload, score, pending):
             payload={"entries": {}, "parse_mode": "MarkdownV2"},
         )
         db.add(digest)
-    entries = {**digest.payload["entries"], subject: {"score": score, "event": payload["event"]}}
+    entry = {"score": score, "event": payload["event"]}
+    if payload["event"] == "score" and "before" in payload:
+        entry["before"] = payload["before"]
+    entries = {**digest.payload["entries"], subject: entry}
     digest.payload = {**digest.payload, "entries": entries, "text": digest_text(entries)}
     await db.flush()
     return True

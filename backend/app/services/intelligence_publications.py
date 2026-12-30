@@ -369,6 +369,8 @@ async def enqueue_vulnerability_notifications(
                 if automatic or (pending and pending.payload.get("event") != "score")
                 else "score"
             )
+            if payload["event"] == "score":
+                payload["before"] = pending.payload.get("before") if pending else previous_score
             if chat.settings.publication_mode == PRIORITY and await route_priority(
                 db, chat, payload, score, pending
             ):
@@ -404,13 +406,12 @@ async def enqueue_vulnerability_notifications(
                         "CVSS пока не опубликован.",
                     )
             else:
-                before = pending.payload.get("before") if pending else previous_score
+                before = payload["before"]
                 if before == score and pending:
                     pending.status = "BLOCKED"
                     pending.last_error = "CVSS reverted before delivery"
                     continue
                 payload["event"] = "score"
-                payload["before"] = before
                 title = "Опубликована оценка CVSS" if before is None else "Изменилась оценка CVSS"
                 change = f"{before:.1f} → {score:.1f}" if before is not None else f"{score:.1f}"
                 version = f" · CVSS {cve.cvss_version}" if cve.cvss_version else ""

@@ -1164,3 +1164,56 @@ async def test_digest_conflicts_only_suppress_duplicate_keys(app, monkeypatch, a
             monkeypatch.setattr(db, "flush", fail_insert)
             with pytest.raises(IntegrityError):
                 await queue_digests(db, now)
+
+
+async def test_hourly_net_changes_across_priority_threshold(app, monkeypatch):
+    from app.services import hourly
+
+    now = utcnow().replace(minute=15)
+    monkeypatch.setattr(hourly, "utcnow", lambda: now)
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-998814, "News", [], mode=hourly.PRIORITY)
+        chat.settings.edit_updates = True
+        db.add(chat)
+        subject = "CVE-2099-8722"
+        await _ingest(db, subject, 4.0, [])
+        await db.commit()
+        digest = await db.scalar(select(Publication).where(Publication.kind == hourly.HOURLY))
+        digest.status = "SENT"
+        await db.commit()
+        now += timedelta(hours=1)
+
+        async def change(score, summary):
+            await _ingest(db, subject, score, [], summary=summary)
+            await db.commit()
+
+        await change(5.2, "increased")
+        await change(6.5, "increased again")
+        current = await db.scalar(select(Publication).where(Publication.status == "PENDING"))
+        assert "4.0 → 6.5" in current.payload["text"]
+        assert "Новых: 0 · Обновлений CVSS: 1" in current.payload["text"]
+        await change(4.0, "reverted")
+        await db.refresh(current)
+        assert not current.payload["entries"]
+        await change(6.2, "another increase")
+        await change(7.1, "urgent")
+        urgent = await db.scalar(select(Publication).where(Publication.kind != hourly.HOURLY))
+        assert "4.0 → 7.1" in urgent.payload["text"]
+        await change(4.0, "back to original")
+        await db.refresh(urgent)
+        assert urgent.status == "BLOCKED"
+        await db.refresh(current)
+        assert not current.payload["entries"]
+
+
+def test_hourly_first_score_and_legacy_update():
+    from app.services.hourly import digest_text
+
+    text = digest_text(
+        {
+            "CVE-2099-8710": {"event": "score", "score": 5.1, "before": None},
+            "CVE-2099-8711": {"event": "score", "score": 4.8},
+        }
+    )
+    assert "Опубликован CVSS 5.1" in text
+    assert "Обновление · CVSS 4.8" in text
