@@ -1,5 +1,8 @@
+import asyncio
 import hmac
-from contextlib import asynccontextmanager
+import logging
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 
 from aiogram import Bot
 from aiogram.types import Update
@@ -19,8 +22,111 @@ from app.services.audit import add_audit
 HELP_TEXT = (
     "MailSec Intelligence\n\n"
     "Доступные команды: /start, /help, /status.\n"
-    "Управление whitelist и публикациями выполняется через Web UI."
+    "В личном чате после привязки: /latest, /cve CVE-2026-12345, /sources, /auto."
 )
+
+
+async def linked(db, sender):
+    return await db.scalar(
+        select(TelegramUserLink)
+        .where(TelegramUserLink.telegram_user_id == sender)
+        .options(
+            selectinload(TelegramUserLink.user)
+            .selectinload(User.roles)
+            .selectinload(Role.permissions)
+        )
+    )
+
+
+async def personal(bot, db, message, command):
+    from app.models.intelligence import Source, Vulnerability
+    from app.services.chats import publishing_globally_enabled
+    from app.services.intelligence_publications import auto_first_enabled
+
+    sender = message.chat.id
+    if not message.from_user or message.from_user.id != sender or message.from_user.is_bot:
+        return
+    link = await linked(db, sender)
+    if not link or not link.user.is_active:
+        return
+    permissions = {p.code for role in link.user.roles for p in role.permissions}
+    needed = {
+        "/latest": "vulnerability:read",
+        "/cve": "vulnerability:read",
+        "/sources": "source:read",
+        "/auto": "settings:read",
+    }.get(command, "dashboard:read")
+    if needed not in permissions:
+        await bot.send_message(sender, "Недостаточно прав.")
+        return
+    if command == "/auto":
+        auto = await auto_first_enabled(db)
+        enabled = await publishing_globally_enabled(db)
+        text = (
+            f"Автопубликация {'вкл' if auto else 'выкл'} · отправка {'вкл' if enabled else 'выкл'}"
+        )
+    elif command == "/sources":
+        rows = await db.scalars(select(Source).order_by(Source.type))
+        text = (
+            "\n".join(
+                f"{s.type} · {getattr(s.health, 'status', '—') if s.enabled else 'OFF'}"
+                for s in rows
+            )
+            or "Нет источников"
+        )
+    elif command in ("/latest", "/cve"):
+        query = (
+            select(Vulnerability)
+            .where(Vulnerability.record_type == "CVE")
+            .order_by(Vulnerability.first_seen_at.desc())
+        )
+        if command == "/cve":
+            query = query.where(
+                Vulnerability.normalization_key == message.text.partition(" ")[2].strip().upper()
+            )
+        cards = await db.scalars(query.limit(5))
+        text = (
+            "\n".join(
+                f"{v.normalization_key} · CVSS "
+                f"{v.cve.cvss_score if v.cve.cvss_score is not None else '—'}"
+                f" · {v.cve.cve_status or '—'}"
+                for v in cards
+            )
+            or "Записей нет. Пример: /cve CVE-2026-12345"
+        )
+    elif command == "/status":
+        text = "MSTI · база данных доступна. /sources — состояние сбора."
+    else:
+        text = HELP_TEXT
+    await add_audit(
+        db,
+        actor_user_id=link.user.id,
+        actor_type="TELEGRAM",
+        action="telegram.command." + command[1:],
+        target_type="user",
+        target_id=str(link.user.id),
+    )
+    await db.commit()
+    await bot.send_message(sender, text)
+
+
+async def poll(bot, handle):
+    offset = None
+    started = datetime.now(UTC).replace(microsecond=0)
+    while True:
+        try:
+            updates = await bot.get_updates(offset=offset, timeout=25, allowed_updates=["message"])
+            for update in updates:
+                offset = update.update_id + 1
+                if (
+                    update.message
+                    and update.message.date >= started
+                    and update.message.chat.type == "private"
+                ):
+                    await handle(update)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Telegram polling failed: %s", type(exc).__name__)
+            await asyncio.sleep(10)
 
 
 async def sync_chat_membership(db, chat_id: int, title: str | None, status: str) -> None:
@@ -81,10 +187,21 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
-        if bot:
-            await bot.session.close()
-        await engine.dispose()
+        task = (
+            asyncio.create_task(poll(bot, handle))
+            if bot and settings.telegram_polling and not settings.telegram_webhook_secret
+            else None
+        )
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            if bot:
+                await bot.session.close()
+            await engine.dispose()
 
     app = FastAPI(
         title="MailSec Telegram Inbound", docs_url=None, redoc_url=None, lifespan=lifespan
@@ -115,7 +232,9 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
             raise AppError(
                 503, "TELEGRAM_NOT_CONFIGURED", "Telegram is not configured", "Bot token is missing"
             )
-        update = Update.model_validate(await request.json())
+        return await handle(Update.model_validate(await request.json()))
+
+    async def handle(update):
         membership = update.my_chat_member
         if membership is not None:
             async with sessionmaker() as db:
@@ -130,6 +249,11 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
         if message is None or not (message.text or "").strip():
             return {"ok": True}
         command = message.text.split(maxsplit=1)[0].split("@", 1)[0]
+        if message.chat.type == "private":
+            if command in {"/start", "/help", "/status", "/latest", "/cve", "/auto", "/sources"}:
+                async with sessionmaker() as db:
+                    await personal(bot, db, message, command)
+            return {"ok": True}
         if command not in {"/start", "/help", "/status"}:
             return {"ok": True}
         async with sessionmaker() as db:
@@ -147,15 +271,7 @@ def create_telegram_app(settings: Settings | None = None) -> FastAPI:
                 return {"ok": True}
             if message.from_user is None:
                 return {"ok": True}
-            link = await db.scalar(
-                select(TelegramUserLink)
-                .where(TelegramUserLink.telegram_user_id == message.from_user.id)
-                .options(
-                    selectinload(TelegramUserLink.user)
-                    .selectinload(User.roles)
-                    .selectinload(Role.permissions)
-                )
-            )
+            link = await linked(db, message.from_user.id)
             if link is None:
                 await bot.send_message(
                     message.chat.id, "Команда /status доступна только связанным администраторам."

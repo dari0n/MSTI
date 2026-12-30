@@ -195,3 +195,96 @@ async def test_status_permissions_and_empty_messages(telegram_client, app):
         assert (
             await db.scalars(select(AuditLog).where(AuditLog.action == "telegram.command.status"))
         ).one().actor_user_id == user.id
+
+
+async def test_personal_read_only(telegram_client, app):
+    from sqlalchemy import select
+
+    from app.models import CVERecord, Role, TelegramUserLink, User, Vulnerability
+
+    client, bot = telegram_client
+
+    async def send(text, sender=42):
+        msg = {
+            "message_id": 2,
+            "date": 1,
+            "chat": {"id": 42, "type": "private"},
+            "text": text,
+            "from": {"id": sender, "is_bot": False, "first_name": "Test"},
+        }
+        response = await client.post(
+            "/telegram/webhook",
+            json={"update_id": 5, "message": msg},
+            headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+        )
+        assert response.status_code == 200
+
+    await send("/auto", 43)
+    await send("/auto")
+    await send("/unsupported")
+    assert not bot.calls
+    async with app.state.sessionmaker() as db:
+        user = await db.get(User, app.state.test_admin["id"])
+        db.add(TelegramUserLink(user_id=user.id, telegram_user_id=42))
+        key = "CVE-2099-1000"
+        db.add(Vulnerability(title=key, normalization_key=key, cve=CVERecord(cve_id=key)))
+        await db.commit()
+        for command in ["/start", "/status", "/auto", "/sources", "/latest", "/cve " + key]:
+            await send(command)
+        assert len(bot.calls) == 6 and key in bot.calls[-1]["text"]
+        role = await db.scalar(select(Role).where(Role.code == "ADMIN"))
+        role.permissions = []
+        await db.commit()
+        await send("/sources")
+        assert "Недостаточно" in bot.calls[-1]["text"]
+
+
+async def test_polling_private_only_and_shutdown(app, monkeypatch):
+    import asyncio
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from app import telegram_bot
+    from app.telegram_bot import poll
+
+    def item(i, kind):
+        return SimpleNamespace(
+            update_id=i,
+            message=SimpleNamespace(date=datetime.now(UTC), chat=SimpleNamespace(type=kind)),
+        )
+
+    group, private = item(1, "group"), item(2, "private")
+    handler = AsyncMock()
+    bot = FakeBot("test")
+    bot.get_updates = AsyncMock(
+        side_effect=[RuntimeError("test"), [group, private], asyncio.CancelledError()]
+    )
+    with monkeypatch.context() as m:
+        m.setattr(asyncio, "sleep", AsyncMock())
+        with pytest.raises(asyncio.CancelledError):
+            await poll(bot, handler)
+    handler.assert_awaited_once_with(private)
+    assert bot.get_updates.await_args.kwargs["offset"] == 3
+    monkeypatch.setattr(telegram_bot, "Bot", FakeBot)
+    running = asyncio.Event()
+
+    async def worker(*args):
+        running.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(telegram_bot, "poll", worker)
+    test_app = create_telegram_app(
+        app.state.settings.model_copy(
+            update={"telegram_webhook_secret": None, "telegram_polling": True}
+        )
+    )
+    async with test_app.router.lifespan_context(test_app):
+        await asyncio.wait_for(running.wait(), timeout=3)
+
+
+async def test_unknown_chat_removal_is_ignored(app):
+    from app.telegram_bot import sync_chat_membership
+
+    async with app.state.sessionmaker() as db:
+        await sync_chat_membership(db, -12345, None, "left")
+        assert not db.new and not db.dirty

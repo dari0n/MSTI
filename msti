@@ -1,0 +1,821 @@
+#!/usr/bin/env python3
+"""MSTI local API client. Python 3.9+, no third-party packages."""
+
+import argparse
+import getpass
+import http.client
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import urlencode
+
+ROOT = Path.home() / ".local" / "state" / "msti"
+PORTS = (18080, 8080)
+SOURCES = {
+    "nvd": "NVD_CVE",
+    "kev": "CISA_KEV",
+    "gh": "GITHUB_ADVISORIES",
+    "rss": "RSS_ATOM",
+    "osv": "OSV",
+    "cve": "CVE_ORG",
+    "rh": "RED_HAT_CVE",
+}
+ALIASES = {
+    "ls": "feed",
+    "f": "feed",
+    "v": "show",
+    "s": "sources",
+    "st": "status",
+    "tg": "telegram",
+    "q": "exit",
+    "fav": "favorites",
+    "h": "help",
+}
+READ = {
+    "status": "system/status",
+    "settings": "settings",
+    "audit": "audit",
+    "users": "users",
+    "summary": "dashboard/summary",
+    "sources": "sources",
+    "tags": "vulnerability-tags",
+    "reports": "stix/reports",
+    "chats": "telegram/chats",
+    "posts": "telegram/publications",
+    "availability": "analytics/availability",
+    "quality": "analytics/quality",
+    "collection": "analytics/collection",
+    "heatmap": "analytics/heatmap",
+}
+DETAIL = {
+    "show": "",
+    "events": "/lifecycle",
+    "history": "/timeline",
+    "epss": "/context/epss",
+    "dates": "/context/cve",
+    "preview": "/telegram",
+}
+MODES = {
+    "priority": "PRIORITY_CVE",
+    "live": "LIVE_CVE",
+    "manual": "APPROVAL_REQUIRED",
+    "filters": "AUTOMATIC",
+}
+HELP = """MSTI · команды
+  tunnel SSH_ALIAS [--identity FILE] [--port REMOTE_PORT]
+  doctor | port | login [email] | whoami | logout | shell | exit
+  status | summary | audit | users | settings | reports | import FILE
+  feed [запрос] [--tag ТЕГ] [--limit N] [--offset N] | favorites | changed
+  show ID | events ID | history ID | dates ID | epss ID | tags
+  tag ID ТЕГ | untag ID ТЕГ | star ID | unstar ID
+  sources | source nvd [on|off|history|interval СЕК] | sync nvd
+  source add nvd [название]     nvd kev gh rss cve osv rh
+  collection | heatmap | quality | availability
+  tg | tg auto on|off | tg publish on|off | tg quiet 23:00 08:00 | tg quiet off
+  tg zone Europe/Moscow | chats | posts | chat add ЧИСЛО НАЗВАНИЕ
+  chat ЧАТ on|off | chat ЧАТ mode priority|live|manual|filters | chat ЧАТ updates on|off
+  preview ID | send ID ЧАТ [--file текст.txt] | cancel UUID
+  alias [имя команда ...] | unalias имя | completion bash|zsh
+  --json   --port N   --yes   --watch СЕК (только чтение)
+  ID = CVE, GHSA или UUID. ЧАТ = числовой ID, UUID или точное название.
+  Быстрые команды: ls/f feed, v show, s sources, st status, tg telegram, fav favorites."""
+COMMANDS = (
+    set(READ)
+    | set(DETAIL)
+    | set(ALIASES)
+    | {
+        "doctor",
+        "port",
+        "tunnel",
+        "login",
+        "whoami",
+        "logout",
+        "shell",
+        "exit",
+        "help",
+        "import",
+        "feed",
+        "favorites",
+        "changed",
+        "tag",
+        "untag",
+        "star",
+        "unstar",
+        "source",
+        "sync",
+        "telegram",
+        "chat",
+        "send",
+        "cancel",
+        "alias",
+        "unalias",
+        "completion",
+    }
+)
+OPTIONS = [
+    "--port",
+    "--limit",
+    "--offset",
+    "--tag",
+    "--file",
+    "--watch",
+    "--yes",
+    "--json",
+]
+COOKIE = "mailsec_session"
+
+
+class Error(Exception):
+    pass
+
+
+def clean(value):
+    return "".join(c for c in str(value) if c.isprintable() or c == "\n")
+
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private(path.parent)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        json.dump(data, f)
+    os.replace(f.name, path)
+
+
+def private(path):
+    st = path.lstat()
+    if stat.S_ISLNK(st.st_mode) or (
+        os.name == "posix" and (st.st_uid != os.getuid() or st.st_mode & 0o077)
+    ):
+        raise Error(
+            f"Проверьте владельца и права {path} (700 для каталога, 600 для файла)"
+        )
+
+
+def load(path):
+    if not path.exists():
+        return {}
+    private(path.parent)
+    private(path)
+    return json.loads(path.read_text())
+
+
+def request(
+    port,
+    path,
+    method="GET",
+    body=None,
+    session=None,
+    params=None,
+    version=None,
+    timeout=65,
+):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "MSTI-CLI/1",
+    }
+    if session:
+        headers["Cookie"] = COOKIE + "=" + session["token"]
+        headers["X-CSRF-Token"] = session["csrf"]
+    if version is not None:
+        headers["If-Match"] = f'"{version}"'
+    try:
+        url = (
+            "/api/v1/" + path + ("?" + urlencode(params, doseq=True) if params else "")
+        )
+        conn.request(method, url, None if body is None else json.dumps(body), headers)
+        res = conn.getresponse()
+        raw = res.read()
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            raise Error(
+                f"HTTP {res.status}. Проверьте порт и состояние nginx."
+            ) from None
+        if not 200 <= res.status < 300:
+            if res.status == 401:
+                raise Error(
+                    "Сессия недействительна или неверные данные. Выполните login."
+                )
+            detail = data.get("detail") if isinstance(data, dict) else None
+            raise Error(
+                f"HTTP {res.status} · "
+                + (detail if isinstance(detail, str) else "Проверьте параметры и права")
+            )
+        if session is not None and path.startswith("auth/") and "csrf_token" in data:
+            cookies = SimpleCookie(res.getheader("Set-Cookie", ""))
+            if COOKIE in cookies:
+                session["token"] = cookies[COOKIE].value
+            session["csrf"] = data.pop("csrf_token")
+        return data
+    finally:
+        conn.close()
+
+
+def discover(port=None):
+    hits = []
+    for p in [port] if port is not None else PORTS:
+        if not 1 <= p <= 65535:
+            raise Error("Недопустимый порт")
+        try:
+            info = request(p, "health/ready", timeout=3)
+            if info.get("status") == "ready" and info.get("database") == "ok":
+                hits.append(p)
+        except (Error, OSError, http.client.HTTPException, AttributeError):
+            continue
+    if not hits:
+        raise Error("MSTI не отвечает. Проверьте docker compose ps и --port.")
+    if len(hits) > 1:
+        raise Error(
+            "Найдено несколько установок. Укажите --port 18080 или --port 8080."
+        )
+    return hits[0]
+
+
+def on(value):
+    if value not in ("on", "off"):
+        raise Error("Ожидается on или off")
+    return value == "on"
+
+
+def choose(rows, keys, term):
+    matches = [
+        r
+        for r in rows
+        if any(str(r.get(k, "")).casefold() == term.casefold() for k in keys)
+    ]
+    if len(matches) != 1:
+        raise Error("Нет однозначного совпадения. Укажите точный ID.")
+    return matches[0]
+
+
+def uid(value):
+    if not re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", value):
+        raise Error("Ожидается UUID")
+    return value
+
+
+def confirm(message, yes):
+    if not yes and (
+        not sys.stdin.isatty()
+        or input(clean(message) + " [y/N] ").lower() not in ("y", "yes", "да")
+    ):
+        raise Error("Отменено. Для выполнения без запроса используйте --yes.")
+
+
+def args_for(words):
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        prog="msti",
+        epilog=HELP,
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=os.getenv("MSTI_PORT"))
+    parser.add_argument("--identity")
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--offset", type=int, default=0)
+    parser.add_argument("--tag", action="append", default=[])
+    parser.add_argument("--watch", type=int)
+    parser.add_argument("--file")
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("words", nargs="*")
+    return parser.parse_intermixed_args(words)
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.file = ROOT / f"session-{port}.json"
+        self.session = load(self.file)
+
+    def call(self, path, *args, **kwargs):
+        if not self.session:
+            raise Error("Сначала выполните login")
+        return request(self.port, path, *args, session=self.session, **kwargs)
+
+    def login(self, email):
+        if not sys.stdin.isatty():
+            raise Error("Для входа нужен терминал")
+        temp = {}
+
+        def auth(path, body):
+            return request(self.port, "auth/" + path, "POST", body, session=temp)
+
+        data = auth("login", {"email": email, "password": getpass.getpass("Пароль: ")})
+        if data.get("mfa_setup_required"):
+            secret = auth("mfa/enroll", {})["secret"]
+            print("Внесите секрет в приложение TOTP:", clean(secret), file=sys.stderr)
+            data = auth("mfa/confirm", {"code": getpass.getpass("TOTP: ")})
+            print(
+                "Сохраните резервные коды:",
+                *map(clean, data["recovery_codes"]),
+                file=sys.stderr,
+            )
+        elif data.get("mfa_required"):
+            data = auth(
+                "mfa/verify", {"code": getpass.getpass("TOTP или резервный код: ")}
+            )
+        if not temp.get("token") or not data.get("user"):
+            raise Error("Вход не завершён")
+        save(self.file, temp)
+        self.session = temp
+        return data["user"]
+
+    def card(self, term):
+        if term.upper().startswith(("CVE-", "GHSA-")):
+            rows = self.call(
+                "vulnerabilities", params={"q": "=" + term.upper(), "limit": 2}
+            )["items"]
+            return choose(rows, ["cve_id", "advisory_id"], term)["id"]
+        return uid(term)
+
+    def chats(self):
+        params = {"limit": 200}
+        rows = []
+        while True:
+            page = self.call("telegram/chats", params=params)
+            rows += page["items"]
+            if not page.get("next_cursor"):
+                return rows
+            params["cursor"] = page["next_cursor"]
+
+    def command(self, cmd, a, opt):
+        api = self.call
+        if cmd == "login" and len(a) <= 1:
+            return self.login(a[0] if a else input("Email: "))
+        if cmd == "logout" and not a:
+            try:
+                api("auth/logout", "POST")
+            finally:
+                self.session = {}
+                self.file.unlink(missing_ok=True)
+            return "Сессия закрыта"
+        if cmd == "whoami" and not a:
+            data = api("auth/me")
+            save(self.file, self.session)
+            return data["user"]
+        if cmd == "import" and len(a) == 1:
+            return api("stix/import", "POST", json.loads(Path(a[0]).read_text()))
+        if cmd == "chats" and not a:
+            return self.chats()
+        if cmd in READ and not a:
+            params = {"tag": opt.tag} if cmd == "heatmap" else None
+            if cmd in ("audit", "posts"):
+                params = {"limit": opt.limit, "offset": opt.offset}
+            return api(READ[cmd], params=params)
+        if cmd in ("feed", "changed", "favorites"):
+            return api(
+                "vulnerabilities",
+                params={
+                    "limit": opt.limit,
+                    "offset": opt.offset,
+                    "view": "all" if cmd == "feed" else cmd,
+                    "q": " ".join(a),
+                    "tag": opt.tag,
+                },
+            )
+        if cmd in DETAIL and len(a) == 1:
+            return api("vulnerabilities/" + self.card(a[0]) + DETAIL[cmd])
+        if cmd in ("star", "unstar", "tag", "untag") and len(a) == (
+            1 if "star" in cmd else 2
+        ):
+            base = "vulnerabilities/" + self.card(a[0])
+            if cmd == "star":
+                return api(
+                    base + "/favorite", "PUT", params={"version": api(base)["version"]}
+                )
+            if cmd == "unstar":
+                return api(base + "/favorite", "DELETE")
+            return api(
+                base + "/tags", "POST" if cmd == "tag" else "DELETE", {"label": a[1]}
+            )
+        if cmd == "source" and len(a) >= 2 and a[0] == "add":
+            kind = SOURCES.get(a[1], a[1].upper())
+            return api(
+                "sources", "POST", {"type": kind, "name": " ".join(a[2:]) or kind}
+            )
+        if cmd in ("source", "sync") and a:
+            src = choose(
+                api("sources"), ["type", "name", "id"], SOURCES.get(a[0], a[0])
+            )
+            base = "sources/" + src["id"]
+            if cmd == "sync" and len(a) == 1:
+                return api(base + "/sync", "POST")
+            if cmd == "source":
+                if len(a) == 1:
+                    return src
+                if a[1:] == ["history"]:
+                    return api(base + "/history")
+                if len(a) == 3 and a[1] == "interval":
+                    return api(base, "PATCH", {"poll_interval_seconds": int(a[2])})
+                if len(a) == 2:
+                    return api(base, "PATCH", {"enabled": on(a[1])})
+        if cmd == "telegram":
+            if not a:
+                return api("settings")
+            if len(a) == 2 and a[0] in ("auto", "publish"):
+                key = "telegram." + (
+                    "auto_first" if a[0] == "auto" else "publishing_enabled"
+                )
+                value = on(a[1])
+                if value:
+                    confirm("Включить " + key + " для всей установки?", opt.yes)
+            elif len(a) == 2 and a[0] == "zone":
+                key, value = "system.timezone", a[1]
+            elif a == ["quiet", "off"]:
+                key, value = "telegram.quiet_hours", {"enabled": False}
+            elif len(a) == 3 and a[0] == "quiet":
+                key, value = (
+                    "telegram.quiet_hours",
+                    {"enabled": True, "start": a[1], "end": a[2]},
+                )
+            else:
+                raise Error("См. help → tg")
+            return api(
+                "settings", "PATCH", {"values": {key: value}, "reason": "MSTI CLI"}
+            )
+        if cmd == "chat" and len(a) >= 2:
+            if a[0] == "add" and len(a) >= 3:
+                return api(
+                    "telegram/chats",
+                    "POST",
+                    {"telegram_chat_id": int(a[1]), "title": " ".join(a[2:])},
+                )
+            row = choose(self.chats(), ["id", "title", "telegram_chat_id"], a[0])
+            base = "telegram/chats/" + row["id"]
+            if len(a) == 2:
+                enabled = on(a[1])
+                if enabled:
+                    confirm("Включить чат " + row["title"] + "?", opt.yes)
+                return api(
+                    base + ("/enable" if enabled else "/disable"),
+                    "POST",
+                    {"reason": "MSTI CLI"},
+                )
+            if len(a) == 3 and a[1] in ("mode", "updates"):
+                config = row["settings"].copy()
+                if a[1] == "mode":
+                    if a[2] not in MODES:
+                        raise Error("Режимы: " + ", ".join(MODES))
+                    config["publication_mode"] = MODES[a[2]]
+                else:
+                    config["edit_updates"] = on(a[2])
+                confirm("Изменить настройки " + row["title"] + "?", opt.yes)
+                return api(
+                    base, "PATCH", {"settings": config}, version=row["resource_version"]
+                )
+        if cmd == "cancel" and len(a) == 1:
+            return api("telegram/publications/" + uid(a[0]) + "/cancel", "POST")
+        if cmd == "send" and len(a) == 2:
+            base = "vulnerabilities/" + self.card(a[0]) + "/telegram"
+            row = choose(api(base), ["id", "title", "telegram_id"], a[1])
+            body = (
+                {"draft": Path(opt.file).read_text(encoding="utf8")}
+                if opt.file
+                else None
+            )
+            if not opt.yes:
+                print(clean(body["draft"] if body else row["text"]), file=sys.stderr)
+            confirm(
+                f"Передать {a[0]} в {row['title']} ({row['telegram_id']})?", opt.yes
+            )
+            return api(
+                base,
+                "POST",
+                body,
+                params={"chat_id": row["id"], "version": row["version"]},
+            )
+        raise Error("Проверьте аргументы · msti help")
+
+
+def output(cmd, data, machine):
+    if machine:
+        print(json.dumps(data, ensure_ascii=False), flush=True)
+        return
+    width = max(48, shutil.get_terminal_size().columns)
+
+    def line(prefix, text):
+        rest = " ".join(clean(text).split())
+        n = max(12, width - len(prefix) - 1)
+        print(clean(prefix) + (rest if len(rest) <= n else rest[: n - 1] + "…"))
+
+    if cmd in ("feed", "favorites", "changed"):
+        for r in data["items"]:
+            key = r.get("cve_id") or r.get("advisory_id")
+            score = r.get("cvss_score")
+            title = r["title"].removeprefix(key).lstrip(": ")
+            mark = "★" if r.get("favorite") else " "
+            line(f"{mark} {key:<21} {score if score is not None else '—':>4}  ", title)
+        print(
+            f"Записей {len(data['items'])} из {data['total']} · смещение {data['offset']}"
+        )
+    elif cmd == "sources":
+        for r in data:
+            h = r["health"]
+            line(
+                f"{r['type']:<19} {h['status'] if r['enabled'] else 'OFF':<11} {h['item_count']:>6}  ",
+                str(h["last_success_at"] or "—") + "  " + str(h["last_error"] or ""),
+            )
+    elif cmd == "chats":
+        for r in data:
+            line(
+                f"{r['telegram_chat_id']:<16} {'ON' if r['enabled'] else 'OFF':<4} {r['settings']['publication_mode']:<19} ",
+                r["title"],
+            )
+    elif cmd == "show":
+        print(
+            clean(
+                f"{data['cve_id'] or data['advisory_id']} · CVSS {data['cvss_score']} · {data['cve_status'] or '—'}"
+            )
+        )
+        print(clean(data["canonical_summary"] or data["title"]))
+        for s in data.get("assessments", []):
+            print(
+                clean(f"  {s['score']} v{s['version']}  {s['author'] or s['source']}")
+            )
+        for link in data.get("source_links", []):
+            print(clean(f"{link['kind']}  {link['url']}"))
+        print(
+            "Записей продуктов и условий:",
+            len(data["affected_products"]),
+            "· Подробнее с --json",
+        )
+    elif cmd == "preview":
+        if not data:
+            print("Нет доступных получателей")
+        for r in data:
+            print(clean(f"{r['title']} · {r['telegram_id']}\n{r['text']}\n"))
+    elif cmd == "events":
+        for r in reversed(data):
+            print(clean(f"{r.get('day') or r['at']} · {r['source']} · {r['label']}"))
+    else:
+        print(
+            clean(
+                data
+                if isinstance(data, str)
+                else json.dumps(data, ensure_ascii=False, indent=2)
+            )
+        )
+
+
+ALIAS_FILE = ROOT / "aliases.json"
+
+
+def complete(words):
+    aliases = load(ALIAS_FILE)
+    if len(words) <= 1:
+        choices = COMMANDS | set(aliases)
+    else:
+        first = words[0]
+        if first in aliases:
+            return complete(aliases[first] + words[1:])
+        prev = words[-2]
+        cmd = ALIASES.get(first, first)
+        if words[-1].startswith("-"):
+            choices = OPTIONS
+        elif prev == "mode":
+            choices = MODES
+        elif cmd == "telegram":
+            choices = (
+                ["auto", "publish", "zone", "quiet"]
+                if len(words) == 2
+                else ["on", "off"]
+            )
+        elif cmd in ("source", "sync"):
+            choices = (
+                list(SOURCES) + ["add"]
+                if len(words) == 2 or prev == "add"
+                else ["on", "off", "interval", "history"]
+            )
+        elif cmd == "chat":
+            choices = ["add"] if len(words) == 2 else ["mode", "updates", "on", "off"]
+        elif cmd == "unalias":
+            choices = aliases
+        elif cmd == "completion":
+            choices = ["bash", "zsh"]
+        else:
+            choices = OPTIONS
+    return sorted(c for c in choices if c.startswith(words[-1] if words else ""))
+
+
+def shell(port):
+    try:
+        import readline
+
+        def suggest(text, index):
+            words = readline.get_line_buffer()[: readline.get_begidx()].split() + [text]
+            matches = complete(words)
+            return matches[index] + " " if index < len(matches) else None
+
+        readline.set_completer_delims(" \t")
+        readline.set_completer(suggest)
+        readline.parse_and_bind(
+            "bind ^I rl_complete"
+            if "libedit" in (readline.__doc__ or "")
+            else "tab: complete"
+        )
+    except ImportError:
+        print("Модуль readline недоступен. Tab работает в Bash и Zsh.")
+    print(f"MSTI · 127.0.0.1:{port} · help для справки · Tab для подсказок")
+    while True:
+        try:
+            line = input("msti> ")
+            words = shlex.split(line)
+            if not words:
+                continue
+            if words[0] in ("exit", "q"):
+                break
+            if words[0] == "shell" or any(x.startswith("--port") for x in words):
+                raise Error("Для смены порта выйдите из shell")
+            main(["--port", str(port), *words], interactive=True)
+        except EOFError:
+            break
+        except (KeyboardInterrupt, SystemExit):
+            print()
+        except FAIL as exc:
+            print(clean(exc), file=sys.stderr)
+
+
+FAIL = (
+    subprocess.TimeoutExpired,
+    Error,
+    OSError,
+    http.client.HTTPException,
+    ValueError,
+    KeyError,
+    EOFError,
+)
+
+
+def tunnel(host, identity, port):
+    if not re.fullmatch(
+        r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_][A-Za-z0-9_.-]*)?", host
+    ):
+        raise Error("Укажите SSH-алиас или user@host")
+    ssh = ["ssh", "-o", "ConnectTimeout=12"]
+    if identity:
+        ssh += ["-i", str(Path(identity).expanduser())]
+    if port is None:
+        result = subprocess.run(
+            [*ssh, "-T", host, "cd ~/MSTI && python3 ./msti port"],
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        if result.returncode or result.stdout.strip() not in ("8080", "18080"):
+            raise Error(
+                "Не определён порт. Проверьте VPN, SSH и ~/MSTI на ВМ или задайте --port."
+            )
+        port = int(result.stdout.strip())
+    if not 1 <= port <= 65535:
+        raise Error("Недопустимый порт")
+    print(
+        f"SSH · 127.0.0.1:18081 → {host}:{port}. После подключения откройте http://127.0.0.1:18081 · Ctrl+C для выхода",
+        flush=True,
+    )
+    code = subprocess.run(
+        [
+            *ssh,
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=30",
+            "-N",
+            "-L",
+            f"127.0.0.1:18081:127.0.0.1:{port}",
+            host,
+        ],
+        check=False,
+    ).returncode
+    if code:
+        raise Error("SSH завершился с кодом " + str(code))
+
+
+def main(words, interactive=False):
+    if words[:1] == ["_complete"]:
+        for match in complete(words[1:]):
+            print(match)
+        return
+    if words[:1] == ["completion"] and len(words) == 2:
+        if words[1] == "bash":
+            print(
+                '_msti(){ COMPREPLY=(); local item; while IFS= read -r item; do COMPREPLY+=("$item"); done < <("${COMP_WORDS[0]}" _complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" "${COMP_WORDS[COMP_CWORD]}"); }; complete -F _msti msti ./msti'
+            )
+        elif words[1] == "zsh":
+            print(
+                '_msti(){ local -a replies; replies=("${(@f)$("$words[1]" _complete "${(@)words[2,CURRENT]}")}"); compadd -- "$replies[@]"; }; compdef _msti msti ./msti'
+            )
+        else:
+            raise Error("completion bash или zsh")
+        return
+    aliases = load(ALIAS_FILE)
+    if "alias" in words and (
+        words[0] == "alias" or words[:1] == ["--port"] and words[2:3] == ["alias"]
+    ):
+        index = words.index("alias")
+        opt = args_for(words[: index + 1])
+        opt.words += words[index + 1 :]
+    else:
+        opt = args_for(words)
+    if opt.words and opt.words[0] in aliases:
+        index = words.index(opt.words[0])
+        opt = args_for(words[:index] + aliases[opt.words[0]] + words[index + 1 :])
+    first, *a = opt.words or ["help"]
+    cmd = ALIASES.get(first, first)
+    if cmd == "help":
+        print(HELP)
+        return
+    if cmd == "alias" or cmd == "unalias":
+        if not a:
+            output(cmd, aliases, opt.json)
+            return
+        name = a[0]
+        if cmd == "unalias":
+            aliases.pop(name, None)
+        else:
+            if (
+                not re.fullmatch("[a-z][a-z0-9_-]{0,31}", name)
+                or name in COMMANDS
+                or len(a) < 2
+                or a[1] not in COMMANDS
+                or any(
+                    flag.split("=")[0] in ("--yes", "--port", "--identity")
+                    for flag in a
+                )
+                or a[1] in ("tunnel", "shell", "alias", "unalias", "login")
+            ):
+                raise Error("Пример: alias news feed")
+            aliases[name] = a[1:]
+        save(ALIAS_FILE, aliases)
+        return
+    if cmd not in COMMANDS:
+        raise Error("Неизвестная команда. См. msti help")
+    if cmd == "tunnel":
+        if len(a) != 1 or interactive:
+            raise Error("Запустите msti tunnel user@host на рабочем компьютере")
+        return tunnel(a[0], opt.identity, opt.port)
+    port = discover(opt.port)
+    if cmd == "port":
+        print(port)
+        return
+    if cmd == "doctor":
+        output(
+            cmd,
+            {
+                "url": f"http://127.0.0.1:{port}",
+                "health": "ready",
+                "database": "ok",
+                "forward": f"-L 127.0.0.1:18081:127.0.0.1:{port}",
+            },
+            opt.json,
+        )
+        return
+    if cmd == "shell":
+        if interactive:
+            raise Error("Консоль уже открыта")
+        return shell(port)
+    if opt.watch is not None and (
+        opt.watch < 5
+        or cmd not in set(READ) | set(DETAIL) | {"feed", "favorites", "changed"}
+    ):
+        raise Error("--watch доступен для чтения от 5 секунд")
+    if opt.file and cmd != "send":
+        raise Error("--file применяется только с send")
+    while True:
+        try:
+            data = Client(port).command(cmd, a, opt)
+            output(cmd, data, opt.json)
+        except (OSError, http.client.HTTPException) as exc:
+            if not opt.watch:
+                raise
+            print(
+                clean(f"Нет связи · {exc} · повтор через {opt.watch} с"),
+                file=sys.stderr,
+            )
+        if not opt.watch:
+            break
+        if sys.stdout.isatty():
+            print("─" * 24)
+        time.sleep(opt.watch)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except FAIL as exc:
+        print("MSTI:", clean(exc), file=sys.stderr)
+        sys.exit(1)

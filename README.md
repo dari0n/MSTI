@@ -1,5 +1,7 @@
 # MSTI · MailSec Intelligence
 
+[Работа из терминала](docs/CLI.md) · `./msti doctor` · `./msti shell` · SSH-туннель и личные команды Telegram.
+
 [Установка на VPS без домена](docs/VPS.md) · Закрытый доступ через SSH, фоновый сбор и резервное копирование.
 
 [![Проверки](https://github.com/dari0n/MSTI/actions/workflows/lika-ci.yml/badge.svg?branch=dev%2FLika08-gen)](https://github.com/dari0n/MSTI/actions/workflows/lika-ci.yml)

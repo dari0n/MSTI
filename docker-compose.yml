@@ -98,7 +98,9 @@ services:
 
   telegram-bot:
     build: ./backend
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      MAILSEC_TELEGRAM_POLLING: ${MAILSEC_TELEGRAM_POLLING:-false}
     command: ["uvicorn", "app.telegram_bot:app", "--host", "0.0.0.0", "--port", "8001"]
     depends_on:
       backend:

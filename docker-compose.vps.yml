@@ -47,7 +47,9 @@ services:
     environment: *private
   telegram-bot:
     logging: *logs
-    environment: *private
+    environment:
+      <<: *private
+      MAILSEC_TELEGRAM_POLLING: ${VPS_TELEGRAM_POLLING:-false}
   nginx:
     logging: *logs
     ports: !override ["127.0.0.1:18080:80"]
