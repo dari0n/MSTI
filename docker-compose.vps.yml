@@ -1,0 +1,43 @@
+# Private installation. Use scripts/vps.sh to supply the isolated project and secrets.
+x-private: &private
+  MAILSEC_ENVIRONMENT: production
+  MAILSEC_DATABASE_URL: postgresql+asyncpg://mailsec:${VPS_DB_PASSWORD:?run init}@postgres:5432/mailsec
+  MAILSEC_SECRET_KEY: ${VPS_SESSION_KEY:?run init}
+  MAILSEC_ALLOWED_HOSTS: backend,localhost,127.0.0.1
+  MAILSEC_REGISTRATION_ENABLED: "false"
+  MAILSEC_SECURE_COOKIES: "true"
+  MAILSEC_TELEGRAM_BOT_TOKEN: ${VPS_TELEGRAM_TOKEN:-}
+  MAILSEC_TELEGRAM_WEBHOOK_SECRET: ""
+  MAILSEC_TOR_PROXY: ""
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_USER: mailsec
+      POSTGRES_DB: mailsec
+      POSTGRES_PASSWORD: ${VPS_DB_PASSWORD:?run init}
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U mailsec -d mailsec"]
+  backend:
+    ports: !reset []
+    environment: *private
+  migrate:
+    environment: *private
+  worker:
+    environment: *private
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--queues=celery", "--concurrency=2"]
+  scheduler:
+    environment: *private
+  publisher:
+    environment: *private
+  telegram-bot:
+    environment: *private
+  nginx:
+    ports: !override ["127.0.0.1:18080:80"]
+  prometheus:
+    profiles: [monitoring]
+  grafana:
+    ports: !reset []
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${VPS_GRAFANA_PASSWORD:?run init}

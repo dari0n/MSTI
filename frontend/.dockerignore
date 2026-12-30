@@ -3,3 +3,8 @@ dist
 .next
 *.tsbuildinfo
 .git
+
+.env*
+visual-report
+test-results
+playwright-report

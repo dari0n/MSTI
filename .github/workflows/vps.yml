@@ -1,0 +1,25 @@
+name: VPS smoke test
+on:
+  push:
+    branches: [dev/Lika08-gen]
+    paths: ['docker-compose*.yml', 'scripts/vps.sh', '.github/workflows/vps.yml', 'backend/**', 'frontend/**', 'infrastructure/nginx/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Boot isolated stack and verify backup
+        run: |
+          bash scripts/vps.sh init
+          test "$(stat -c %a .env.vps)" = 600
+          if bash scripts/vps.sh init; then exit 1; fi
+          bash scripts/vps.sh up
+          bash scripts/vps.sh status
+          bash scripts/vps.sh backup
+          bash scripts/vps.sh stop
