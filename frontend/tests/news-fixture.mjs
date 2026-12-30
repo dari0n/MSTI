@@ -44,7 +44,12 @@ export async function mockNews(page) {
       return reply({items,total:103,limit:50,offset})
     }
     if(path.endsWith('/timeline'))return reply({items:[],version:3})
-    if(path.endsWith('/lifecycle'))return reply(['Обнаружено','Изменилась оценка CVSS · 5 → 9.8'].map((label,i)=>({at:'2026-12-29T0'+i+':00:00Z',source:'Example',label,gap_seconds:i*3600})))
+    if(path.endsWith('/context/cve'))return reply([{at:'2026-12-07T17:00:00Z',label:'Публикация CVE',source:'CVE.org'}])
+    if(path.endsWith('/epss'))return reply([{date:'2026-12-27',score:0.2},{date:'2026-12-28',score:0.4}])
+    if(path.endsWith('/lifecycle'))return reply([
+      {source:'CISA_KEV',scope:'source',label:'Добавлено в CISA KEV',day:'2026-12-07',at:'2026-12-07T00:00:00Z'},
+      {source:'Example',scope:'internal',label:'Изменилась оценка CVSS · 5 → 9.8',at:'2026-12-29T01:00:00Z'}
+    ])
     if(path.endsWith(item.id))return reply(item)
     if(path.endsWith('/telegram/chats'))return reply({items:[chat],total:1})
     if(path.endsWith('/publications'))return reply([{id:'p',kind:'CVE_HOURLY',status:'PENDING',delivery_key:'x'.repeat(120),

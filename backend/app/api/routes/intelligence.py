@@ -310,8 +310,26 @@ async def quality_route(
 
 
 @router.get("/vulnerabilities/{vulnerability_id}/lifecycle")
-async def lifecycle_route(vulnerability_id: UUID, db: DB, _: VulnerabilityRead):
-    return await statistics.lifecycle(db, vulnerability_id)
+async def lifecycle_route(vulnerability_id: UUID, db: DB, context: VulnerabilityRead):
+    return await statistics.lifecycle(
+        db, vulnerability_id, publications=permissions.PUBLICATION_READ in context.permissions
+    )
+
+
+@router.get("/vulnerabilities/{vulnerability_id}/context/{provider}")
+async def context_route(
+    vulnerability_id: UUID,
+    provider: Literal["epss", "cve"],
+    request: Request,
+    db: DB,
+    _: VulnerabilityRead,
+):
+    from app.services.enrichment import context_series
+
+    return await request.app.state.reports.get(
+        (provider, vulnerability_id),
+        lambda: context_series(db, vulnerability_id, settings(request), provider),
+    )
 
 
 @router.get("/analytics/new-records")

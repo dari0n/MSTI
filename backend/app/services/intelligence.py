@@ -32,6 +32,7 @@ from app.models.intelligence import (
     VulnerabilityTag,
 )
 from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
+from app.services import enrichment
 from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
@@ -337,7 +338,9 @@ def content_hash(record) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
-async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool, bool]:
+async def ingest_record(
+    db: AsyncSession, source: Source, record, *, notify=True
+) -> tuple[bool, bool]:
     digest = content_hash(record)
     item = await db.scalar(
         select(SourceItem).where(
@@ -402,6 +405,8 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     if cve is not None:
         authoritative = source.type in {"NVD_CVE", "CVE_ORG"}
         for field in ("published_at", "modified_at"):
+            if source.type == "CISA_KEV":
+                continue
             value = getattr(record, field)
             target = "last_modified_at" if field == "modified_at" else field
             if value is not None and (authoritative or getattr(cve, target) is None):
@@ -508,7 +513,7 @@ async def ingest_record(db: AsyncSession, source: Source, record) -> tuple[bool,
     for key, item_range in ranges_by_identity.items():
         if key not in desired_identities:
             await db.delete(item_range)
-    if changed:
+    if changed and notify:
         from app.services.intelligence_publications import enqueue_vulnerability_notifications
 
         await enqueue_vulnerability_notifications(
@@ -576,6 +581,7 @@ async def sync_source(
     http_status = None
     history_id = history.id
     failure = None
+    archive = []
     config = {}
     try:
         config = source_config(settings, source, include_secret=True)
@@ -585,6 +591,8 @@ async def sync_source(
             fetch_result = await CONNECTORS[source.type].fetch(
                 client, config, source.health.checkpoint
             )
+            if source.type == "NVD_CVE" and fetch_result.checkpoint and source.enabled:
+                archive = await enrichment.supplement(db, source, client, config, fetch_result)
     except Exception as exc:
         failure = exc
 
@@ -617,6 +625,14 @@ async def sync_source(
                 was_created, was_updated = await ingest_record(db, source, record)
                 created += int(was_created)
                 updated += int(was_updated)
+            for extra in archive:
+                try:
+                    async with db.begin_nested():
+                        added = await enrichment.attach(db, source, extra)
+                    created += int(added)
+                    received += int(added)
+                except Exception:
+                    enrichment.logger.warning("nvd.archive.invalid", cve=extra.cve_id)
             source.health.status = "HEALTHY"
             source.health.consecutive_failures = 0
             source.health.last_success_at = utcnow()
@@ -918,8 +934,10 @@ def vulnerability_to_out(vulnerability: Vulnerability, citations: list) -> dict:
     links = {}
     for kind, url, date, _ in citations:
         if link := reference(url, kind):
-            links.setdefault((kind, url), dict(**link, published_at=date))
-    published_at = cve.published_at if cve else None
+            links.setdefault(
+                (kind, url), dict(**link, published_at=None if kind == "CISA_KEV" else date)
+            )
+    published_at = cve.published_at if cve and set(source_types) != {"CISA_KEV"} else None
     modified_at = cve.last_modified_at if cve else None
     if cve is None:
         published_at = next((date for _, _, date, _ in citations if date is not None), None)

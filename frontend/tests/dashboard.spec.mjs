@@ -300,7 +300,15 @@ test('context, latest events and hourly preview fit narrow screens without sendi
   await expect(card).toContainText('Исправлено в 2.7.1')
   await expect(card).toContainText('Без участия пользователя')
   await expect(card).toContainText('Эксплуатация подтверждена')
-  await expect(card.locator('#bulletin-life li').first()).toContainText('Изменилась оценка')
+  const life=card.locator('#bulletin-life')
+  await expect(life.locator('time').first()).toHaveText('07.12.2026')
+  await expect(life.getByText(/Изменилась оценка/)).not.toBeVisible()
+  await life.locator('summary').click()
+  await expect(life.getByText(/Изменилась оценка/)).toBeVisible()
+  await life.getByRole('button',{name:/Показать динамику/}).click()
+  await expect(life.getByText(/на 28.12.2026/)).toBeVisible()
+  await life.getByRole('button',{name:/Уточнить даты/}).click()
+  await expect(life.getByText(/датированы одним днём/)).toBeVisible()
   await card.getByText('Версии и условия').click()
   async function fits(dialog) {
     for(const width of [1280,768,390,320]){

@@ -3,6 +3,7 @@ from datetime import UTC, timedelta
 from sqlalchemy import Date, case, cast, func, select
 from sqlalchemy.orm import aliased
 
+from app.connectors.builtin import parse_datetime
 from app.core.errors import not_found
 from app.models.base import utcnow
 from app.models.intelligence import (
@@ -15,7 +16,9 @@ from app.models.intelligence import (
     VulnerabilitySource,
     VulnerabilityTag,
 )
+from app.models.telegram import Publication
 from app.services.collection_report import collection_report
+from app.services.references import reference
 from app.services.tags import normalize
 from app.services.timeline import facts
 
@@ -112,38 +115,78 @@ async def quality(db, days):
     return report
 
 
-async def lifecycle(db, vid):
+async def lifecycle(db, vid, *, publications=False):
     record = await db.get(Vulnerability, vid)
     if not record:
         raise not_found("Vulnerability")
     events = []
 
-    def add(when, label, source):
+    def add(when, label, source, *, external=False, day=False, url=None, links=None):
         if when:
+            at = when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
             events.append(
                 dict(
-                    at=when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC),
+                    at=at,
                     label=label,
                     source=source,
+                    scope="source" if external else "internal",
+                    day=at.date().isoformat() if day else None,
+                    link=reference(url, source),
+                    links=links or [],
                 )
             )
 
-    add(record.first_seen_at, "Первое обнаружение", "MSTI")
+    add(record.first_seen_at, "Карточка импортирована в MSTI", "MSTI")
     rows = await db.execute(
-        select(Source.type, SourceItem.source_published_at, SourceItem.source_modified_at)
+        select(Source.type, SourceItem, VulnerabilitySource.created_at)
         .select_from(VulnerabilitySource)
         .join(SourceItem, SourceItem.id == VulnerabilitySource.source_item_id)
         .join(Source, Source.id == SourceItem.source_id)
         .where(VulnerabilitySource.vulnerability_id == vid)
+        .order_by(VulnerabilitySource.created_at)
     )
-    for kind, published, modified in rows:
-        add(
-            published,
-            "Добавлено в CISA KEV" if kind == "CISA_KEV" else "Публикация источника",
-            kind,
-        )
+    citations = {}
+    for index, (kind, item, linked) in enumerate(rows):
+        published, modified = item.source_published_at, item.source_modified_at
+        url = item.canonical_url
+        citations[item.id] = url
+        raw = item.raw_payload
+        if index:
+            add(linked, "Подключены данные источника", kind, url=url)
         if modified and modified != published:
-            add(modified, "Последнее обновление источника", kind)
+            add(modified, "Последнее обновление источника", kind, external=True, url=url)
+        if kind == "CISA_KEV":
+            add(published, "Добавлено в CISA KEV", kind, external=True, day=True, url=url)
+            add(
+                parse_datetime(raw.get("dueDate")),
+                "Срок выполнения требований CISA",
+                kind,
+                external=True,
+                day=True,
+                url=url,
+            )
+            continue
+        links = []
+        if kind == "NVD_CVE":
+            for ref in raw.get("references", []):
+                tags = ref.get("tags") or []
+                if "Vendor Advisory" in tags or "Patch" in tags:
+                    name = "Исправление" if "Patch" in tags else "Бюллетень поставщика"
+                    link = reference(ref.get("url"), name)
+                    if link and link not in links:
+                        links.append(link)
+        label = {"NVD_CVE": "Опубликовано в NVD", "CVE_ORG": "Публикация CVE"}.get(
+            kind, "Публикация источника"
+        )
+        add(published, label, kind, external=True, url=url, links=links)
+    if publications:
+        for sent in await db.scalars(
+            select(Publication.sent_at).where(
+                Publication.status == "SENT",
+                Publication.payload["vulnerability_id"].as_string() == str(vid),
+            )
+        ):
+            add(sent, "Отправлено в Telegram", "MSTI")
     by_item = {}
     for snap in await db.scalars(
         select(VulnerabilitySnapshot)
@@ -154,13 +197,14 @@ async def lifecycle(db, vid):
         kind = snap.snapshot_json.get("source_type") or "MSTI"
         # Compare revisions of a single advisory, never different scoring authorities.
         state = by_item.setdefault(snap.source_item_id, {})
+        url = citations.get(snap.source_item_id)
         score = data.get("score")
         if score is not None:
             old = state.get("score")
             if old is None:
-                add(snap.created_at, f"Впервые получена оценка CVSS · {score}", kind)
+                add(snap.created_at, f"Впервые получена оценка CVSS · {score}", kind, url=url)
             elif old != score:
-                add(snap.created_at, f"Изменилась оценка CVSS · {old} → {score}", kind)
+                add(snap.created_at, f"Изменилась оценка CVSS · {old} → {score}", kind, url=url)
             state["score"] = score
         for field, label in (
             ("patches", "Обновлены сведения об исправлениях"),
@@ -171,22 +215,21 @@ async def lifecycle(db, vid):
             values = set(data[field])
             if field == "patches" and values and "had_patch" not in state:
                 state["had_patch"] = True
-                add(snap.created_at, "Впервые получены сведения об исправлении", kind)
+                add(snap.created_at, "Впервые получены сведения об исправлении", kind, url=url)
             elif field in state and state[field] != values:
-                add(snap.created_at, label, kind)
+                add(snap.created_at, label, kind, url=url)
             state[field] = values
-    previous = None
     ordered = []
     seen = set()
     for event in sorted(events, key=lambda e: e["at"]):
-        identity = (event["at"], event["source"], event["label"])
+        identity = (event["at"], event["source"], event["label"], (event["link"] or {}).get("url"))
         if identity in seen:
             continue
         seen.add(identity)
         ordered.append(event)
+    # A catalogue date and a local receipt timestamp have no meaningful interval.
     for event in ordered:
-        event["gap_seconds"] = int((event["at"] - previous).total_seconds()) if previous else None
-        previous = event["at"]
+        event["gap_seconds"] = None
     return ordered
 
 

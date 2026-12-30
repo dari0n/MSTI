@@ -58,7 +58,9 @@ async def test_analytics(app, client, admin_auth):
         assert feed[0]["possible_duplicates"] == ["CVE-2025-1001", "CVE-2025-1002"]
         events = (await client.get(f"/api/v1/vulnerabilities/{records[0].id}/lifecycle")).json()
         assert events[0]["label"] == "Добавлено в CISA KEV"
-        assert events[1]["gap_seconds"] > 0
+        assert events[0]["day"] == "2025-02-01"
+        assert events[1]["scope"] == "internal"
+        assert all(e["gap_seconds"] is None for e in events)
 
 
 def test_template():
