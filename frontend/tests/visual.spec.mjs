@@ -6,9 +6,10 @@ const base = process.env.TEST_WEB_URL || 'http://127.0.0.1:3100'
 const sizes = [[1920,1080],[1536,864],[1366,768],[1280,720],[768,1024],[390,844],[320,568]]
 
 test('layout detector catches overlap, clipping and horizontal overflow', async ({page})=>{
-  await page.setContent('<button style="position:absolute;left:5px;top:5px">First</button><button style="position:absolute;left:8px;top:6px">Second</button><p style="width:8px;overflow:hidden">Unbreakable</p><div style="width:200vw"></div>')
+  await page.setContent('<!doctype html><html><body><button style="position:absolute;left:5px;top:5px">First</button><button style="position:absolute;left:8px;top:6px">Second</button><p style="width:8px;overflow:hidden">Unbreakable</p><div style="width:200vw;height:10px"></div><input style="width:25px" placeholder="Long search label"></body></html>')
   const issues=await page.locator('body').evaluate(inspectLayout)
-  for(const type of ['horizontal','clipped','overlap'])expect(issues.some(x=>x.startsWith(type+':'))).toBe(true)
+  for(const type of ['horizontal','clipped','overlap','placeholder'])
+    expect(issues.join(' | ')).toContain(type+':')
 })
 
 for (const [width,height] of sizes) for (const theme of ['light','dark']) {
@@ -43,6 +44,11 @@ for (const [width,height] of sizes) for (const theme of ['light','dark']) {
     const entry=page.getByRole('button',{name:item.cve_id,exact:true})
     await expect(entry).toBeVisible()
     await inspect('feed')
+    const columns=page.locator('[data-tour=columns]')
+    await columns.click()
+    await expect(page.getByLabel('Ширина CVSS')).toBeVisible()
+    await inspect('columns')
+    await columns.click()
     await entry.click()
     const card=page.locator('[data-feed-card]')
     await expect(card.locator('#bulletin-life li')).toHaveCount(2)
@@ -63,6 +69,7 @@ for (const [width,height] of sizes) for (const theme of ['light','dark']) {
     await page.locator('.review-row').click()
     await page.getByText('Показать сообщение целиком').click()
     await expect(page.getByRole('button',{name:'Одобрить',exact:true})).toBeInViewport()
+    await page.locator('.review-scroll').evaluate(el=>el.scrollTop=0)
     await inspect('review','.review-dialog')
     expect(writes).toEqual([])
   })

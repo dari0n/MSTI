@@ -5,7 +5,8 @@ export function inspectLayout(root) {
   const viewport = document.documentElement.clientWidth
   const name = el => el.tagName.toLowerCase() + ' ' + (el.id || el.getAttribute('aria-label') ||
     el.textContent.trim().replace(/\s+/g,' ').slice(0,45) || el.classList[0] || '')
-  const visible = el => el.getClientRects().length && !el.closest('.sr-only,[hidden]') &&
+  const visible = el => !el.closest('details:not([open]) > :not(summary)') &&
+    el.checkVisibility({visibilityProperty:true}) && el.getClientRects().length && !el.closest('.sr-only,[hidden]') &&
     getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 1
   const control = 'button,a[href],input,select,textarea,summary,[role=tab],[role=button]'
   const targets = [...root.querySelectorAll(control)].filter(visible)
@@ -26,6 +27,22 @@ export function inspectLayout(root) {
           Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top)>tolerance)
         problems.add('overlap: '+name(el)+' / '+name(other))
     }
+  }
+  const ctx = document.createElement('canvas').getContext('2d')
+  for (const input of root.querySelectorAll('input[placeholder]')) {
+    if (!visible(input) || input.value) continue
+    const style = getComputedStyle(input)
+    ctx.font = style.fontSize+' '+style.fontFamily
+    const available = input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
+    if (ctx.measureText(input.placeholder).width>available+tolerance)
+      problems.add('placeholder: '+name(input)+' / '+input.placeholder)
+  }
+  for (const button of root.querySelectorAll('.review-actions button')) {
+    if (!visible(button)) continue
+    const range = document.createRange()
+    range.selectNodeContents(button)
+    const lines = new Set([...range.getClientRects()].filter(r=>r.width>0).map(r=>Math.round(r.top)))
+    if (!button.querySelector('svg')?.checkVisibility() && lines.size>1) problems.add('split label: '+name(button))
   }
   for (const el of root.querySelectorAll('*')) {
     if (!visible(el) || el.closest('svg,.truncate,[class*="line-clamp-"]')) continue

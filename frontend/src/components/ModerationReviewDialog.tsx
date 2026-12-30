@@ -109,7 +109,7 @@ export function ModerationReviewDialog({ item, canDecide, onOpenChange, onDecide
             {error && <p role="alert" className="text-sm text-[#f3a49e]">{error}</p>}
           </div>
           <DialogFooter className="review-actions">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Закрыть</Button>
+            <Button className="review-close" type="button" variant="outline" onClick={() => onOpenChange(false)}>Закрыть</Button>
             {current.status === 'PENDING' && canDecide && <>
               <Button type="button" variant="destructive" onClick={() => setAction('reject')}><X className="mr-2 h-4 w-4" />Отклонить</Button>
               <Button type="button" onClick={() => setAction('approve')}><Check className="mr-2 h-4 w-4" />Одобрить</Button>

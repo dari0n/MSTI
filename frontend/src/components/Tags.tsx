@@ -105,7 +105,7 @@ export function TagEditor({ items, id, update, ...filter }: Filter & {
       </div>)}
     </div>
     {canEdit && <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void save(label) }}>
-      <Input aria-label="Общий тег" placeholder="Тег для всей команды, например OWA" maxLength={120}
+      <Input aria-label="Общий тег" placeholder="Тег команды" maxLength={120}
         disabled={busy} value={label} onChange={e => setLabel(e.target.value)} />
       <Button type="submit" variant="outline" disabled={busy || !label.trim()}>Добавить</Button>
     </form>}

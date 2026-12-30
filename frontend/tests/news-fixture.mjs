@@ -13,7 +13,7 @@ export async function mockNews(page) {
     const req=route.request(), path=new URL(req.url()).pathname
     if(req.method()!=='GET')writes.push(path)
     const reply=json=>route.fulfill({json})
-    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','source:write','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
     if(path.endsWith('/moderation'))return reply({items:[review],total:1})
     if(path.endsWith('/moderation/abc'))return reply(review)
     if(path.endsWith('/vulnerabilities'))return reply({items:[item],total:1,limit:50,offset:0})

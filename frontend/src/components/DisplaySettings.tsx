@@ -14,7 +14,7 @@ export function Columns() {
   function toggle(key:Column){
     change({layout:{...layout,off:off.includes(key)?off.filter(k=>k!==key):[...off,key]}})
   }
-  return <details className="text-xs">
+  return <details className="column-picker min-w-0 max-w-full text-xs">
     <summary data-tour="columns" className="flex w-fit cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-2"><Columns3 size={15}/>Столбцы</summary>
     <div className="panel mt-2 max-w-2xl divide-y px-3">
       {columns.map((k,i)=><div className="flex flex-wrap items-center gap-2 py-2" key={k}>
