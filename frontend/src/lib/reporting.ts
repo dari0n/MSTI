@@ -10,8 +10,9 @@ export function successRate(ok:number,total:number) {
 export function chartWindow(width:number, maximum:number, dates:string[], selected:string, anchor?:number) {
   const capacity=Math.max(1,Math.floor((width-108)/Math.max(49,20+String(maximum).length*9)))
   const index=dates.indexOf(selected)
-  const initial=index<0 ? dates.length : index+capacity
-  const end=Math.min(dates.length,Math.max(capacity,anchor??initial))
+  // Count pages back from the latest date. Only the oldest page may be short.
+  const target=Math.min(dates.length,Math.max(1,anchor??(index<0 ? dates.length : index+1)))
+  const end=dates.length-Math.floor((dates.length-target)/capacity)*capacity
   const start=Math.max(0,end-capacity)
   return {capacity,start,end,visibleDays:dates.slice(start,end)}
 }

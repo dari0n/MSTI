@@ -18,7 +18,8 @@ test('the latest window and previous windows cover the whole month at every widt
     const seen=new Set(view.visibleDays)
     while(view.start){
       const prev=chartWindow(width,12345,dates,'',view.start)
-      assert.ok(prev.start<view.start)
+      assert.equal(prev.end,view.start)
+      assert.deepEqual(chartWindow(width,12345,dates,'',prev.end+prev.capacity),view)
       prev.visibleDays.forEach(day=>seen.add(day))
       view=prev
     }

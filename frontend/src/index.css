@@ -406,12 +406,14 @@ html {scrollbar-gutter:stable}
   .quality-grid td::before {content:attr(data-label);display:block;margin-bottom:.3rem;color:hsl(var(--muted-foreground))}
 }
 @container (max-width:540px) {
+  .quality-grid tr {grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem .5rem}
   .statistics-view > section.panel {padding:.85rem}
   [data-tour=reports] button[aria-pressed] {width:100%;text-align:left;padding:.6rem .8rem}
   [data-tour=reports] select {margin-left:0;flex:1}
   .statistics-view .heat-cell {min-height:42px}
 }
 .personal-settings {container-type:inline-size;overflow-wrap:anywhere}
+.personal-settings input[aria-label="Название тега"] {width:min(100%,16rem)}
 @container(max-width:520px) {
   .personal-settings .panel {padding:.9rem}
   .personal-settings .skin-sample {min-width:0}

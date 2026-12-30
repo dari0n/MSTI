@@ -104,7 +104,7 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
             {visibleDays.map(day=>{
               const id=day+'/'+key, count=counts.get(id)??0
               return <td key={day}><button disabled={!count} aria-label={day+' · '+label+' · '+count}
-                aria-pressed={cell===id} onClick={()=>{setWindowEnd({days,end});change({cell:id})}}
+                aria-pressed={cell===id} onClick={()=>{setWindowEnd(undefined);change({cell:id})}}
                 className="heat-cell h-10 w-full min-w-10 rounded-md font-semibold hover:ring-1 aria-pressed:ring-2 aria-pressed:ring-primary disabled:bg-secondary/40 disabled:text-muted-foreground"
                 style={count ? {backgroundColor:'color-mix(in srgb, var(--risk) '+(10+33*Math.sqrt(count/max))+'%, hsl(var(--card)))'}:{}}>{count||'·'}</button></td>
             })}
