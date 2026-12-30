@@ -95,7 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   </div>
   return <div className="min-h-dvh md:flex">
     <a className="sr-only focus:not-sr-only focus:fixed focus:z-50 focus:bg-card focus:p-3" href="#main">Перейти к содержимому</a>
-    <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r bg-background md:flex xl:w-60">
+    <aside className="app-sidebar sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r bg-background md:flex xl:w-60">
       <div className="flex items-center gap-3 border-b px-6 py-5">
         <ShieldCheck className="text-primary" size={27} />
         <div className="font-bold leading-snug">MailSec<div className="text-[10px] font-medium tracking-[.2em] text-muted-foreground">INTELLIGENCE</div></div>

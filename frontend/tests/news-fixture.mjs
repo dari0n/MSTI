@@ -17,7 +17,7 @@ export async function mockNews(page) {
     const req=route.request(), path=new URL(req.url()).pathname
     if(req.method()!=='GET')writes.push(path)
     const reply=json=>route.fulfill({json})
-    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:[...(new URL(req.frame().url()).pathname==='/server'?['settings:read']:[]),'vulnerability:read','source:write','source:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:[...(new URL(req.frame().url()).pathname==='/server'?['settings:read','audit:read','user:read','dashboard:read']:[]),'vulnerability:read','source:write','source:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
     if(path.endsWith('/system/status'))return reply({
       as_of:'2026-12-30T10:00:00Z',configured:true,quiet:false,publishing:true,auto:true,
       queues:{celery:{waiting:1,age:24},publications:{waiting:0,age:2}},
