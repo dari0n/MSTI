@@ -115,3 +115,36 @@ async def test_audit_same_timestamp_pages(app, client, admin_auth):
         assert response.status_code == 200
         pages.extend(item["id"] for item in response.json())
     assert len(set(pages)) == 3 and pages == sorted(pages, reverse=True)
+
+
+async def test_concurrent_sync_and_expired_response(app, monkeypatch):
+    from datetime import timedelta
+
+    from app.models.base import utcnow
+    from app.models.intelligence import SourceHealth
+
+    results = []
+
+    async def download(client, config, checkpoint):
+        if results:
+            return FetchResult([], 200, checkpoint={"etag": "new"})
+        async with app.state.sessionmaker() as other:
+            busy = await sync_source(other, app.state.settings, key)
+            results.append(busy.status)
+            health = await other.scalar(select(SourceHealth))
+            health.last_started_at = utcnow() - timedelta(minutes=11)
+            await other.commit()
+            replacement = await sync_source(other, app.state.settings, key)
+            results.append(replacement.status)
+        return FetchResult([], 200, checkpoint={"etag": "old"})
+
+    monkeypatch.setattr(CONNECTORS["CISA_KEV"], "fetch", download)
+    async with app.state.sessionmaker() as db:
+        source = await seed(db, app)
+        key = source.id
+        result = await sync_source(db, app.state.settings, key)
+        assert results == ["SKIPPED", "SUCCEEDED"]
+        assert result.status == "FAILED"
+        assert await db.scalar(select(SourceHealth.checkpoint)) == {"etag": "new"}
+        skipped = await sync_source(db, app.state.settings, key, scheduled=True)
+        assert skipped.status == "SKIPPED"

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 
 from app.api.deps import DB, require_permission
@@ -10,6 +10,7 @@ from app.core.errors import not_found
 from app.models.system import Operation
 from app.schemas.common import OperationOut
 from app.services.auth import AuthContext
+from app.services.server_status import server_status
 
 router = APIRouter(tags=["System"])
 
@@ -35,3 +36,14 @@ async def get_operation(
     if operation is None:
         raise not_found("Operation")
     return operation
+
+
+@router.get("/system/status")
+async def status(
+    db: DB,
+    request: Request,
+    response: Response,
+    _: Annotated[AuthContext, Depends(require_permission(permissions.SETTINGS_READ))],
+):
+    response.headers["Cache-Control"] = "no-store"
+    return await server_status(db, request.app.state.settings)

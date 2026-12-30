@@ -17,7 +17,14 @@ export async function mockNews(page) {
     const req=route.request(), path=new URL(req.url()).pathname
     if(req.method()!=='GET')writes.push(path)
     const reply=json=>route.fulfill({json})
-    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','source:write','source:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:[...(new URL(req.frame().url()).pathname==='/server'?['settings:read']:[]),'vulnerability:read','source:write','source:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/system/status'))return reply({
+      as_of:'2026-12-30T10:00:00Z',configured:true,quiet:false,publishing:true,auto:true,
+      queues:{celery:{waiting:1,age:24},publications:{waiting:0,age:2}},
+      resources:{memory:{MemAvailable:3e9,MemTotal:8e9},disk_free:30e9,disk_total:80e9,load:[0.6,0.9,1.1],cpus:4,uptime:9800},
+      sources:{enabled:10,running:1,errors:0,stalled:0,last_success:'2026-12-30T09:50:00Z'},
+      delivery:{pending:9,due:1,sending:0,unknown:0,failed:0,sent:83}
+    })
     if(path.endsWith('/vulnerability-tags'))return reply([{label:'Exchange',count:16},{label:'OWA',count:8}])
     if(path.endsWith('/heatmap'))return reply({days,cells:days.map((day,i)=>({day,band:'critical',count:i+1})),sample:[item.cve_id]})
     if(path.endsWith('/quality'))return reply({sources:[source]})

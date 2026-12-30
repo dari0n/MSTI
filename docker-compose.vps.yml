@@ -9,8 +9,18 @@ x-private: &private
   MAILSEC_TELEGRAM_BOT_TOKEN: ${VPS_TELEGRAM_TOKEN:-}
   MAILSEC_TELEGRAM_WEBHOOK_SECRET: ""
   MAILSEC_TOR_PROXY: ""
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 services:
+  redis:
+    logging: *logs
+  frontend:
+    logging: *logs
   postgres:
+    logging: *logs
     ports: !reset []
     environment:
       POSTGRES_USER: mailsec
@@ -19,24 +29,33 @@ services:
     healthcheck:
       test: ["CMD-SHELL","pg_isready -U mailsec -d mailsec"]
   backend:
+    logging: *logs
     ports: !reset []
     environment: *private
   migrate:
+    logging: *logs
     environment: *private
   worker:
+    logging: *logs
     environment: *private
     command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--queues=celery", "--concurrency=2"]
   scheduler:
+    logging: *logs
     environment: *private
   publisher:
+    logging: *logs
     environment: *private
   telegram-bot:
+    logging: *logs
     environment: *private
   nginx:
+    logging: *logs
     ports: !override ["127.0.0.1:18080:80"]
   prometheus:
+    logging: *logs
     profiles: [monitoring]
   grafana:
+    logging: *logs
     ports: !reset []
     profiles: [monitoring]
     environment:

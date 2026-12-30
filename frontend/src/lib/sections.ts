@@ -1,4 +1,4 @@
-import { Radar, ChartColumn, BookOpen, Bug, ClipboardCheck, FileClock, Inbox, LayoutDashboard, Rss, Send, Settings, UsersRound, type LucideIcon } from 'lucide-react'
+import { Server, Radar, ChartColumn, BookOpen, Bug, ClipboardCheck, FileClock, Inbox, LayoutDashboard, Rss, Send, Settings, UsersRound, type LucideIcon } from 'lucide-react'
 
 export type Section = {
   to: string
@@ -22,6 +22,7 @@ export const sections: Section[] = [
   { to: '/chats', group: 'Публикации', label: 'Telegram-чаты', icon: Send, permission: 'telegram:read', description: 'Получатели, фильтры и история доставки', keywords: 'телеграм' },
   { to: '/sources', group: 'Управление', label: 'Источники', icon: Rss, permission: 'source:read', description: 'Подключение источников, расписание и история загрузок', keywords: 'rss nvd cisa osv red hat github' },
   { to: '/users', group: 'Управление', label: 'Пользователи', icon: UsersRound, permission: 'user:read', description: 'Учётные записи и права доступа' },
+  { to: '/server', group: 'Управление', label: 'Состояние сервера', icon: Server, permission: 'settings:read', description: 'Ресурсы, обработчики и доставка в Telegram', keywords: 'VPS Redis Celery очередь нагрузка диск память' },
   { to: '/audit', group: 'Управление', label: 'Аудит', title: 'Журнал аудита', icon: FileClock, permission: 'audit:read', description: 'История действий пользователей и системы' },
   { to: '/settings', group: 'Управление', label: 'Настройки', icon: Settings, description: 'Оформление, клавиши, состояние и параметры платформы', keywords: 'mfa тема хоткеи светлая тёмная' },
   { to: '/help', group: 'Помощь', label: 'Инструкция', icon: BookOpen, description: 'Пошаговые сценарии и расшифровка статусов', keywords: 'справка руководство' },

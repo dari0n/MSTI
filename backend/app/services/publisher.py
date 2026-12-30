@@ -11,6 +11,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
 )
 from aiogram.utils.text_decorations import markdown_decoration as md_decoration
+from aiogram.utils.token import TokenValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -54,10 +55,10 @@ def format_telegram_post(text: str) -> str:
 
 
 def _redact(message: str, token: str | None) -> str:
-    redacted = message[:2000]
+    redacted = message
     if token:
         redacted = redacted.replace(token, "[REDACTED]")
-    return redacted
+    return redacted[:2000]
 
 
 def _block_reason(db_chat: TelegramChat, globally_enabled: bool) -> str | None:
@@ -271,7 +272,7 @@ async def deliver_publication(
         history.telegram_error_code = exc.error_code if hasattr(exc, "error_code") else 429
         history.redacted_error = publication.last_error
         await db.commit()
-    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+    except (TelegramBadRequest, TelegramForbiddenError, TokenValidationError) as exc:
         publication.status = "FAILED"
         publication.last_error = _redact(str(exc), settings.telegram_bot_token)
         history.status = "FAILED"
@@ -280,6 +281,17 @@ async def deliver_publication(
         await _finish_operation(db, publication, "FAILED", publication.last_error)
         await db.commit()
     except (TelegramNetworkError, TelegramAPIError, RuntimeError) as exc:
+        if isinstance(exc, TelegramNetworkError) and (
+            isinstance(getattr(exc, "original", None), TimeoutError)
+            or "timeout" in str(exc).lower()
+        ):
+            publication.status = history.status = "UNKNOWN"
+            publication.last_error = history.redacted_error = (
+                "Telegram не ответил вовремя. Проверьте канал. Автоповтор отключён."
+            )
+            await _finish_operation(db, publication, "FAILED", publication.last_error)
+            await db.commit()
+            return publication
         is_config_error = isinstance(exc, RuntimeError)
         publication.status = "FAILED" if is_config_error else "RETRY_SCHEDULED"
         publication.last_error = _redact(str(exc), settings.telegram_bot_token)

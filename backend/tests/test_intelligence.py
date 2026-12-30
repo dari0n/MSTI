@@ -217,8 +217,12 @@ async def test_dispatch_retries_stale_running_source_only(app, monkeypatch):
         await db.commit()
         dispatched = []
 
-        async def fake_sync(db, settings, source_id):
+        async def fake_sync(db, settings, source_id, *, scheduled):
+            from types import SimpleNamespace
+
+            assert scheduled
             dispatched.append(source_id)
+            return SimpleNamespace(status="SUCCEEDED")
 
         monkeypatch.setattr("app.services.intelligence.sync_source", fake_sync)
         assert await dispatch_due_sources(db, app.state.settings) == 1

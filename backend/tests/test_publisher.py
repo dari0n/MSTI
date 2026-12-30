@@ -249,3 +249,27 @@ async def test_delivery_losing_atomic_claim_never_sends(app, monkeypatch):
         result = await deliver_publication(db, app.state.settings, ref, bot=bot)
         assert result.status == "SENDING" and result.attempt_count == 1
         assert not bot.calls
+
+
+async def test_delivery_timeout_is_not_repeated(app):
+    from unittest.mock import AsyncMock
+
+    from aiogram.exceptions import TelegramNetworkError
+    from aiogram.methods import SendMessage
+
+    _, pid = await _prepare_publication(app)
+    bot = FakeBot()
+    bot.send_message = AsyncMock(
+        side_effect=TelegramNetworkError(
+            method=SendMessage(chat_id=1, text="fixture"), message="Request timeout error"
+        )
+    )
+    async with app.state.sessionmaker() as db:
+        for _ in range(2):
+            result = await deliver_publication(db, app.state.settings, pid, bot=bot)
+            assert result.status == "UNKNOWN"
+    bot.send_message.assert_awaited_once()
+
+
+def test_redact_before_truncating():
+    assert _redact("x" * 1995 + "sensitive", "sensitive") == "x" * 1995 + "[REDA"

@@ -7,7 +7,7 @@ from time import monotonic
 from uuid import UUID
 
 import httpx
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.builtin import CONNECTORS, ConnectorError
@@ -524,14 +524,49 @@ async def sync_source(
     actor_id: UUID | None = None,
     *,
     write_lock: asyncio.Lock | None = None,
+    scheduled: bool = False,
 ) -> SyncResult:
     source = await get_source(db, source_id)
     started = utcnow()
     timer = monotonic()
     if source.health is None:
         source.health = SourceHealth()
-    source.health.last_started_at = started
-    source.health.status = "RUNNING"
+        await db.flush()
+    # Claim across API processes and Celery workers before releasing the transaction.
+    h = SourceHealth
+    claim = update(h).where(
+        h.source_id == source_id,
+        or_(
+            h.status != "RUNNING",
+            h.last_started_at.is_(None),
+            h.last_started_at < started - timedelta(minutes=10),
+        ),
+    )
+    if scheduled:
+        claim = claim.where(
+            or_(h.next_run_at.is_(None), h.next_run_at <= started),
+            h.source.has(Source.enabled.is_(True)),
+        )
+    acquired = await db.scalar(
+        claim.values(status="RUNNING", last_started_at=started)
+        .returning(h.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    if acquired is None:
+        return SyncResult(
+            source_id=source_id,
+            status="SKIPPED",
+            items_received=0,
+            items_created=0,
+            items_updated=0,
+            error="Сбор уже запущен или отложен",
+        )
+    await db.execute(
+        update(SourceFetchHistory)
+        .where(SourceFetchHistory.source_id == source_id, SourceFetchHistory.status == "RUNNING")
+        .values(status="FAILED", finished_at=started, error="Истекло время ожидания сбора")
+    )
+    await db.refresh(source, ["health", "config_ciphertext", "poll_interval_seconds"])
     config_snapshot = source.config_ciphertext
     history = SourceFetchHistory(source_id=source.id, status="RUNNING", started_at=started)
     db.add(history)
@@ -566,7 +601,15 @@ async def sync_source(
             current_config = await db.scalar(
                 select(Source.config_ciphertext).where(Source.id == source_id).with_for_update()
             )
-            if current_config != config_snapshot:
+            # Lock in the same order as a replacement worker: health before history.
+            await db.scalar(select(h.id).where(h.source_id == source_id).with_for_update())
+            if (
+                current_config != config_snapshot
+                or await db.scalar(
+                    select(SourceFetchHistory.status).where(SourceFetchHistory.id == history_id)
+                )
+                != "RUNNING"
+            ):
                 raise ConnectorError(
                     "Настройки источника изменились во время загрузки. Повторите сбор."
                 )
@@ -597,6 +640,8 @@ async def sync_source(
             created = updated = 0
             if isinstance(exc, ConnectorError) and exc.status is not None:
                 http_status = exc.status
+            await db.scalar(select(Source.id).where(Source.id == source_id).with_for_update())
+            await db.scalar(select(h.id).where(h.source_id == source_id).with_for_update())
             history = await db.get(SourceFetchHistory, history_id)
             if history is None:
                 return SyncResult(
@@ -607,11 +652,20 @@ async def sync_source(
                     items_updated=0,
                     error="Источник удалён во время загрузки",
                 )
+            if history.status != "RUNNING":
+                return SyncResult(
+                    source_id=source_id,
+                    status="FAILED",
+                    items_received=0,
+                    items_created=0,
+                    items_updated=0,
+                    error=history.error,
+                )
             source = await get_source(db, source_id)
             error = (
                 str(exc)[:1000]
                 if isinstance(exc, ConnectorError)
-                else f"{type(exc).__name__}: {str(exc)[:700]}"
+                else f"{type(exc).__name__}: ошибка обработки данных источника"
             )
             if config.get("use_tor") and isinstance(exc, (ConnectorError, httpx.HTTPError)):
                 if not isinstance(exc.__cause__, AppError):
@@ -683,7 +737,8 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
     )
     due = [source.id for source in result.scalars().unique()]
     if len(due) == 1:
-        await sync_source(db, settings, due[0])
+        result = await sync_source(db, settings, due[0], scheduled=True)
+        return int(result.status != "SKIPPED")
     elif due:
         # One source per built-in type. Release the scheduler's read transaction.
         await db.commit()
@@ -692,12 +747,12 @@ async def dispatch_due_sources(db: AsyncSession, settings: Settings) -> int:
 
         async def run(key):
             async with sessions() as session:
-                await sync_source(session, settings, key, write_lock=lock)
+                return await sync_source(session, settings, key, write_lock=lock, scheduled=True)
 
         async with asyncio.TaskGroup() as group:
-            for key in due:
-                group.create_task(run(key))
-    return len(due)
+            jobs = [group.create_task(run(key)) for key in due]
+        return sum(job.result().status != "SKIPPED" for job in jobs)
+    return 0
 
 
 def feed_search(term: str, dialect: str):

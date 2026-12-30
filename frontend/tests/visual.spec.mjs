@@ -109,6 +109,15 @@ for (const [width,height] of sizes) for (const theme of ['light','dark']) {
     await page.goto(base+'/settings')
     await expect(page.getByRole('heading',{name:'Горячие клавиши'})).toBeVisible()
     await inspect('preferences')
+    await page.goto(base+'/server')
+    await expect(page.getByText('Фоновые задачи отвечают')).toBeVisible()
+    await inspect('server')
+    if(width===1920){
+      await page.route('**/system/status',route=>route.fulfill({status:503,json:{}}))
+      await page.getByRole('button',{name:'Обновить',exact:true}).click()
+      await expect(page.getByText(/устаревшие данные/)).toBeVisible()
+      await expect(page.getByText('Последний цикл сбора')).toBeVisible()
+    }
     expect(writes).toEqual([])
   })
 }
