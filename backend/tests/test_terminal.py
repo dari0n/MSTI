@@ -78,6 +78,19 @@ async def test_terminal_api(cli, client, app, monkeypatch, capsys):
     assert (await run("favorites"))["total"] == 1
     await run("unstar", cve)
     await run("source", "add", "nvd")
+    for kind in ("rh", "osv", "cve"):
+        src = await run("source", "add", kind)
+        assert src["config"]["cve_ids"] == []
+        await asyncio.to_thread(
+            cli.Client(18080).call,
+            "sources/" + src["id"],
+            "PATCH",
+            {"config": {"cve_ids": ["CVE-2024-3094"]}},
+        )
+        auto = await run("source", kind, "auto")
+        assert auto["id"] == src["id"] and auto["config"]["cve_ids"] == []
+        assert (await run("source", kind, "auto"))["resource_version"] == auto["resource_version"]
+        assert cli.complete(["source", kind, "au"]) == ["auto"]
     assert not (await run("source", "nvd", "off"))["enabled"]
     assert (await run("source", "nvd", "interval", "120"))["poll_interval_seconds"] == 120
     assert (await run("tg", "auto", "on", "--yes"))["values"]["telegram.auto_first"]

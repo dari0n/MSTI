@@ -45,8 +45,8 @@ from app.services.version_ranges import normalize_range, range_identity
 DEFAULT_CONFIG = {
     "CISA_KEV": {},
     "NVD_CVE": {"results_per_page": 100},
-    "OSV": {"cve_ids": ["CVE-2024-3094"]},
-    "CVE_ORG": {"cve_ids": ["CVE-2024-3094"]},
+    "OSV": {"cve_ids": []},
+    "CVE_ORG": {"cve_ids": []},
     "GITHUB_ADVISORIES": {
         "results_per_page": 20,
         "max_pages": 3,
@@ -59,7 +59,7 @@ DEFAULT_CONFIG = {
         "allowed_hosts": ["security.access.redhat.com"],
         "max_entries": 50,
     },
-    "RED_HAT_CVE": {"cve_ids": ["CVE-2024-3094"]},
+    "RED_HAT_CVE": {"cve_ids": []},
 }
 ENDPOINTS = {source_type: connector.endpoint for source_type, connector in CONNECTORS.items()}
 CONFIG_KEYS = {
@@ -297,6 +297,7 @@ async def update_source(
         source.base_url = source_base_url(source.type, config)
         if source.health:
             source.health.checkpoint = {}
+            source.health.next_run_at = utcnow()
     source.version += 1
     await add_audit(
         db,

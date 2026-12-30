@@ -78,6 +78,7 @@ HELP = """MSTI · команды
   show ID | events ID | history ID | dates ID | epss ID | tags
   tag ID ТЕГ | untag ID ТЕГ | star ID | unstar ID
   sources | source nvd [on|off|history|interval СЕК] | sync nvd
+  source rh|osv|cve auto   убрать ограничение по списку CVE
   source add nvd [название]     nvd kev gh rss cve osv rh
   collection | heatmap | quality | availability
   tg | tg auto on|off | tg publish on|off | tg quiet 23:00 08:00 | tg quiet off
@@ -415,6 +416,14 @@ class Client:
             if cmd == "source":
                 if len(a) == 1:
                     return src
+                if a[1:] == ["auto"] and src["type"] in (
+                    "OSV",
+                    "CVE_ORG",
+                    "RED_HAT_CVE",
+                ):
+                    if not src["config"].get("cve_ids"):
+                        return src
+                    return api(base, "PATCH", {"config": {"cve_ids": []}})
                 if a[1:] == ["history"]:
                     return api(base + "/history")
                 if len(a) == 3 and a[1] == "interval":
@@ -597,6 +606,7 @@ def complete(words):
                 list(SOURCES) + ["add"]
                 if len(words) == 2 or prev == "add"
                 else ["on", "off", "interval", "history"]
+                + (["auto"] if prev in ("osv", "rh", "cve") else [])
             )
         elif cmd == "chat":
             choices = ["add"] if len(words) == 2 else ["mode", "updates", "on", "off"]

@@ -18,11 +18,11 @@ import type { IntelligenceSource, SyncResult } from '@/types'
 const descriptions = {
   CISA_KEV: ['CISA Known Exploited Vulnerabilities', 'Официальный каталог подтверждённо эксплуатируемых CVE.'],
   NVD_CVE: ['NIST NVD CVE API 2.0', 'CVE, официальные CVSS, CWE и конфигурации CPE за последние 7 дней.'],
-  OSV: ['OSV vulnerability API', 'Open source пакеты и диапазоны затронутых версий для заданных CVE.'],
-  CVE_ORG: ['CVE.org CVE Services', 'Официальные CVE JSON 5 записи CNA/ADP для заданных CVE ID. Публичный API не предоставляет массовый список.'],
+  OSV: ['OSV vulnerability API', 'Изменения CVE в OSV, пакеты и диапазоны затронутых версий.'],
+  CVE_ORG: ['CVE.org CVE Services', 'Новые и обновлённые записи CVE по журналу cvelistV5.'],
   GITHUB_ADVISORIES: ['GitHub Security Advisories', 'Инкрементальный сбор GitHub Advisory Database с курсорной пагинацией, CVSS и affected packages.'],
   RSS_ATOM: ['RSS / Atom security feed', 'Advisories и CVE из RSS/Atom с conditional requests и ограничением доверенных HTTPS-хостов.'],
-  RED_HAT_CVE: ['Red Hat Security Data API', 'Официальные записи Red Hat: CVSS v3, CWE, affected releases и package state для заданных CVE.'],
+  RED_HAT_CVE: ['Red Hat Security Data API', 'Последние CVE Red Hat, затронутые выпуски и состояние пакетов.'],
 }
 
 const DEFAULT_FEED_URL = 'https://security.access.redhat.com/data/meta/v1/rhsa.rss'
@@ -46,7 +46,7 @@ export default function SourcesPage() {
   const [lookbackDays, setLookbackDays] = useState('7')
   const [advisoryType, setAdvisoryType] = useState('reviewed')
   const [githubCve, setGithubCve] = useState('')
-  const [cveIds, setCveIds] = useState('CVE-2024-3094')
+  const [cveIds, setCveIds] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [githubToken, setGithubToken] = useState('')
   const [feedUrl, setFeedUrl] = useState(DEFAULT_FEED_URL)
@@ -68,7 +68,7 @@ export default function SourcesPage() {
   function openCreate() {
     setUseTor(false)
     setEditing(null); setType('CISA_KEV'); setName(''); setInterval('300'); setApiKey(''); setGithubToken('')
-    setCveIds('CVE-2024-3094'); setFeedUrl(DEFAULT_FEED_URL); setAllowedHosts('security.access.redhat.com'); setMaxEntries('50'); setDialog(true)
+    setCveIds(''); setFeedUrl(DEFAULT_FEED_URL); setAllowedHosts('security.access.redhat.com'); setMaxEntries('50'); setDialog(true)
   }
   function openEdit(source: IntelligenceSource) {
     setUseTor(source.config.use_tor===true)
@@ -120,6 +120,7 @@ export default function SourcesPage() {
     {loading && sources.length === 0 ? <div className="grid gap-4 lg:grid-cols-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-64" />)}</div> : sources.length === 0 ? <section className="panel px-6 py-16 text-center"><Rss className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h2 className="text-sm font-semibold">Источники ещё не подключены</h2><p className="mx-auto mt-2 max-w-lg text-xs leading-5 text-muted-foreground">Добавьте CISA KEV, NVD, OSV, CVE.org, GitHub Advisories, RSS/Atom или Red Hat. Включённые источники запускаются автоматически по расписанию; повторные записи не создают дубликаты уязвимостей.</p><Button className="mt-5" onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Подключить первый источник</Button></section> : <div className="grid gap-4 xl:grid-cols-3">{sources.map((source) => <section key={source.id} className="panel flex flex-col">
       <div className="flex items-start justify-between gap-3 border-b border-border p-5"><div className="flex min-w-0 items-start gap-3"><div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10"><ShieldCheck className="h-4 w-4 text-primary" /></div><div className="min-w-0"><h2 className="truncate text-sm font-semibold" title={source.name}>{source.name}</h2><p className="mono mt-1 text-[10px] text-muted-foreground">{source.type}</p><SourceLinks links={[{kind:"Лента",url:source.base_url}]} /></div></div><StatusBadge status={source.health.status} /></div>
       <div className="flex-1 space-y-4 p-5"><p className="min-h-10 text-xs leading-5 text-muted-foreground">{descriptions[source.type][1]}</p>
+      {['OSV','CVE_ORG','RED_HAT_CVE'].includes(source.type) && <div className="text-xs font-medium text-primary break-words">{source.config.cve_ids?.length ? `По списку · ${source.config.cve_ids.length} CVE` : 'Автоматический мониторинг'}</div>}
       {source.config.use_tor&&<p className="text-xs font-medium text-primary">Tor · {source.tor_configured?'без прямого подключения':'прокси не настроен'}</p>}<div className="grid grid-cols-2 gap-3 text-xs"><div><div className="text-muted-foreground">Записей</div><div className="mono mt-1 text-lg font-semibold">{source.health.item_count}</div></div><div><div className="text-muted-foreground">Интервал</div><div className="mono mt-1 text-lg font-semibold">{Math.round(source.poll_interval_seconds / 60)} мин</div></div></div><div className="text-xs"><span className="text-muted-foreground">Последний успех: </span>{formatDate(source.health.last_success_at)}</div>{source.health.last_error && <div className="rounded-md border border-destructive/30 bg-destructive/[.05] p-3 text-xs leading-5 text-[#f3a49e]">{source.health.last_error}</div>}</div>
       <div className="flex items-center justify-between gap-2 border-t border-border p-4"><div className="flex items-center gap-2"><button type="button" role="switch" disabled={!canEdit} aria-checked={source.enabled} aria-label={`Автоматический сбор: ${source.name}`} onClick={() => toggle(source)} className={`relative h-6 w-11 shrink-0 rounded-full ${source.enabled ? 'bg-primary' : 'bg-secondary'}`}><span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform ${source.enabled ? 'translate-x-5' : 'translate-x-0'}`} /></button><span className="text-[11px] text-muted-foreground">{source.enabled ? 'Автосбор' : 'Отключён'}</span></div><div className="flex gap-1"><button type="button" className="table-button" title="Записи и история" onClick={() => setDetails(source)} aria-label={`Записи и история: ${source.name}`}><History className="h-4 w-4" /></button>{canEdit && <button type="button" className="table-button" title="Настроить" onClick={() => openEdit(source)} aria-label={`Настроить: ${source.name}`}><Pencil className="h-4 w-4" /></button>}{canSync && <Button size="sm" variant="outline" disabled={syncing === source.id || !source.enabled} onClick={() => sync(source)}>{syncing === source.id ? <LoaderCircle className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}Собрать</Button>}</div></div>
     </section>)}</div>}
@@ -138,7 +139,10 @@ export default function SourcesPage() {
       <div><Label htmlFor="source-interval" className="field-label">Интервал сбора, секунды</Label><Input id="source-interval" type="number" required min={60} max={604800} value={interval} onChange={(event) => setInterval(event.target.value)} className="h-11" /></div>
       {(type === 'NVD_CVE' || type === 'GITHUB_ADVISORIES') && <div><Label htmlFor="source-limit" className="field-label">Записей на страницу</Label><Input id="source-limit" type="number" min={1} max={100} value={limit} onChange={(event) => setLimit(event.target.value)} className="h-11" /></div>}
       {type === 'NVD_CVE' && !useTor && <div><Label htmlFor="source-api-key" className="field-label">NVD API key (необязательно)</Label><Input id="source-api-key" type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? 'Оставьте пустым, чтобы сохранить текущий' : 'Хранится только в зашифрованном виде'} className="h-11" /></div>}
-      {(type === 'OSV' || type === 'CVE_ORG' || type === 'RED_HAT_CVE') && <div><Label htmlFor="source-cves" className="field-label">CVE ID через запятую</Label><Input id="source-cves" required value={cveIds} onChange={(event) => setCveIds(event.target.value)} className="mono h-11" /><p className="mt-1 text-[11px] text-muted-foreground">До 50 идентификаторов за синхронизацию.{type === 'CVE_ORG' ? ' Используется публичный single-record API, не массовая выгрузка.' : ''}</p></div>}
+      {(type === 'OSV' || type === 'CVE_ORG' || type === 'RED_HAT_CVE') && <div><Label htmlFor="source-cves" className="field-label">Фильтр по CVE (необязательно)</Label>
+        <Input id="source-cves" value={cveIds} onChange={(event) => setCveIds(event.target.value)} placeholder="Автоматический мониторинг" className="mono h-11" />
+        <p className="mt-1 text-xs text-muted-foreground">Оставьте пустым для автоматического поиска новых и изменённых CVE. Для наблюдения за конкретными CVE укажите до 50 ID через запятую.</p>
+        {cveIds.trim() && <button type="button" className="mt-2 text-sm text-primary" onClick={() => setCveIds('')}>Перейти на автоматический сбор</button>}</div>}
       {type === 'RSS_ATOM' && <>
         <div><Label htmlFor="source-feed-url" className="field-label">RSS / Atom URL</Label><Input id="source-feed-url" type="url" required value={feedUrl} onChange={(event) => setFeedUrl(event.target.value)} className="mono h-11" /></div>
         <div><Label htmlFor="source-allowed-hosts" className="field-label">Разрешённые хосты через запятую</Label><Input id="source-allowed-hosts" required value={allowedHosts} onChange={(event) => setAllowedHosts(event.target.value)} className="mono h-11" /><p className="mt-1 text-[11px] text-muted-foreground">Только точное совпадение хоста, HTTPS и порт 443. DNS-проверка отклоняет частные и неглобальные IP.</p></div>

@@ -13,6 +13,7 @@ from urllib.request import getproxies_environment, proxy_bypass_environment
 import feedparser
 import httpx
 
+from app.connectors import recent
 from app.services.version_ranges import (
     cve_version_ranges,
     github_version_range,
@@ -72,7 +73,7 @@ def config_int(config: dict, key: str, default: int, minimum: int, maximum: int)
 
 
 def config_cve_ids(config: dict) -> list[str]:
-    ids = config.get("cve_ids", ["CVE-2024-3094"])
+    ids = config.get("cve_ids")
     if not isinstance(ids, list) or not 1 <= len(ids) <= 50:
         raise ConnectorError("cve_ids must contain between 1 and 50 identifiers")
     normalized = [str(value).upper().strip() for value in ids]
@@ -331,18 +332,63 @@ class NVDConnector:
         )
 
 
-class OSVConnector:
-    endpoint = "https://api.osv.dev/v1/vulns"
+class RecentConnector:
+    suffix = ""
+
+    @staticmethod
+    def validate_config(config):
+        if config.get("cve_ids", []) != []:
+            config_cve_ids(config)
 
     async def fetch(self, client, config, checkpoint):
-        ids = config_cve_ids(config)
+        if config.get("cve_ids", []) != []:
+            ids = config_cve_ids(config)
+            state = None
+        else:
+            index = await recent.changes(client, self.index)
+            previous = (checkpoint or {}).get("seen")
+            # Bootstrap from the newest batch, then drain every observed change.
+            if previous is None:
+                previous = dict(list(index.items())[recent.BATCH :])
+            seen = {k: v for k, v in index.items() if previous.get(k) == v}
+            waiting = [key for key in index if key not in seen]
+            # Put delayed upstream records behind fresh ones. Keep the retry queue
+            # out of the rapid backlog loop when only missing records remain.
+            retry = (checkpoint or {}).get("retry", [])
+            fresh = [key for key in waiting if key not in retry]
+            delayed = [key for key in retry if key in waiting]
+            ids = (fresh + delayed)[: recent.BATCH]
+            state = {
+                "seen": seen,
+                "next_cursor": len(fresh) > len(ids),
+                "retry": [key for key in delayed if key not in ids],
+            }
+
         records = []
         status = 200
         headers = {}
-        for cve_id in ids:
-            payload, status, headers = await fetch_json(client, f"{self.endpoint}/{cve_id}")
-            records.append(self.normalize(payload, cve_id))
-        return FetchResult(records, status, headers)
+        for key in ids:
+            try:
+                payload, status, headers = await fetch_json(
+                    client, f"{self.endpoint}/{key}{self.suffix}"
+                )
+                record = self.normalize(payload, key)
+                if record.cve_id != key or record.external_id.upper() != key:
+                    raise ConnectorError("CVE identifier mismatch")
+            except ConnectorError as error:
+                if state is None or error.status != 404:
+                    raise
+                state["retry"].append(key)
+                continue
+            records.append(record)
+            if state is not None:
+                state["seen"][key] = index[key]
+        return FetchResult(records, status, headers, state)
+
+
+class OSVConnector(RecentConnector):
+    index = staticmethod(recent.osv)
+    endpoint = "https://api.osv.dev/v1/vulns"
 
     def normalize(self, value, cve_id):
         affected = []
@@ -384,19 +430,9 @@ class OSVConnector:
         )
 
 
-class CVEOrgConnector:
-    """Public CVE Services single-record API; bulk listing requires Bulk Download credentials."""
-
+class CVEOrgConnector(RecentConnector):
+    index = staticmethod(recent.cve)
     endpoint = "https://cveawg.mitre.org/api/cve"
-
-    async def fetch(self, client, config, checkpoint):
-        records = []
-        status = 200
-        headers = {}
-        for cve_id in config_cve_ids(config):
-            payload, status, headers = await fetch_json(client, f"{self.endpoint}/{cve_id}")
-            records.append(self.normalize(payload, expected_cve_id=cve_id))
-        return FetchResult(records, status, headers)
 
     def normalize(self, value, expected_cve_id: str | None = None):
         if not isinstance(value, dict) or value.get("dataType") != "CVE_RECORD":
@@ -670,30 +706,15 @@ class GitHubAdvisoriesConnector:
         )
 
 
-class VendorCVEConnector:
-    """Reusable explicit-CVE fetch pipeline for official vendor JSON APIs."""
-
-    endpoint = ""
-    vendor_name = ""
-
-    @staticmethod
-    def validate_config(config: dict) -> None:
-        config_cve_ids(config)
-
-    async def fetch(self, client, config, checkpoint):
-        records = []
-        status = 200
-        headers = {}
-        for cve_id in config_cve_ids(config):
-            payload, status, headers = await fetch_json(client, f"{self.endpoint}/{cve_id}.json")
-            records.append(self.normalize(payload, expected_cve_id=cve_id))
-        return FetchResult(records, status, headers)
+class VendorCVEConnector(RecentConnector):
+    suffix = ".json"
 
     def normalize(self, value, expected_cve_id: str | None = None):
         raise NotImplementedError
 
 
 class RedHatConnector(VendorCVEConnector):
+    index = staticmethod(recent.redhat)
     endpoint = "https://access.redhat.com/hydra/rest/securitydata/cve"
     vendor_name = "Red Hat"
 

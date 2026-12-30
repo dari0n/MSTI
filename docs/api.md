@@ -17,7 +17,7 @@
 
 Для vulnerabilities сейчас поддерживаются только `q`, `limit` и `offset`; ответ содержит `items`, `total`, `limit`, `offset`. Для sources реализованы типы `CISA_KEV`, `NVD_CVE`, `OSV`, `CVE_ORG`, `GITHUB_ADVISORIES`, `RSS_ATOM`, `RED_HAT_CVE`. Source create по умолчанию включён; source delete физически удаляет пустой источник, а источник с items только отключает. Ручной sync возвращает HTTP 200 и `SyncResult`, а не 202 Operation. Source history/items доступны с `source:read`; отдельные source test/enable/disable endpoints ещё не реализованы: enable/disable выполняется через `PATCH`.
 
-`RSS_ATOM` принимает `feed_url`, `allowed_hosts` и `max_entries` (1–200). Разрешены только HTTPS на порту 443 без credentials, exact host allowlist и публичные IP/DNS resolutions; redirects не выполняются. ETag/Last-Modified сохраняются в checkpoint, ответ 304 не создаёт записи. `RED_HAT_CVE` принимает 1–50 `cve_ids` и использует официальный single-record Security Data API. Некорректная connector-specific конфигурация возвращает 422 `INVALID_SOURCE_CONFIG`; partial config update объединяется с сохранёнными значениями до валидации.
+`RSS_ATOM` принимает `feed_url`, `allowed_hosts` и `max_entries` (1–200). Разрешены только HTTPS на порту 443 без credentials, exact host allowlist и публичные IP/DNS resolutions; redirects не выполняются. ETag/Last-Modified сохраняются в checkpoint, ответ 304 не создаёт записи. `RED_HAT_CVE` по умолчанию получает свежие CVE через Red Hat Security Data API. Некорректная connector-specific конфигурация возвращает 422 `INVALID_SOURCE_CONFIG`; partial config update объединяется с сохранёнными значениями до валидации.
 
 ## 2. Аутентификация и безопасность
 
@@ -333,7 +333,7 @@ CSV export экранирует formula injection (`=`, `+`, `-`, `@` и их wh
 Конфигурация connectors:
 
 - `NVD_CVE`: `api_key`, `results_per_page` (1–100).
-- `OSV` и `CVE_ORG`: `cve_ids` (1–50 валидных CVE ID).
+- `OSV`, `CVE_ORG` и `RED_HAT_CVE` поддерживают автоматический мониторинг (по умолчанию) и список из 1–50 CVE. Для переключения на автоматический сбор отправьте `PATCH /sources/{id}` с `{"config":{"cve_ids":[]}}`. Если поле пропущено при редактировании, сохранённый фильтр остаётся в силе.
 - `GITHUB_ADVISORIES`: optional `token`, `results_per_page` (1–100), `max_pages` (1–10), `lookback_days` (1–90), `advisory_type` (`reviewed`, `unreviewed`, `malware`) и optional `cve_id`. При targeted CVE lookup date filter не применяется.
 
 `CVE_ORG` использует публичный `https://cveawg.mitre.org/api/cve/{id}` без авторизации и обрабатывает CVE JSON 5 CNA/ADP. Массовый `GET /api/cve` не вызывается, поскольку требует роль Bulk Download. `GITHUB_ADVISORIES` использует `https://api.github.com/advisories`, `Accept: application/vnd.github+json`, API version `2026-03-10` и optional Bearer token. Rate limits определяются upstream и наличием token; клиент повторяет сетевые ошибки/429/5xx, соблюдая числовой `Retry-After`.
