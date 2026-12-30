@@ -389,3 +389,33 @@ html {scrollbar-gutter:stable}
   .publication-history .tg-wall {padding:.4rem}
   .publication-history [data-slot=dialog-header] {padding-inline:1rem}
 }
+
+.statistics-view {container-type:inline-size;overflow-wrap:anywhere}
+.source-days {grid-template-columns:repeat(auto-fit,minmax(4.25rem,1fr))}
+.source-metrics {grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+.source-metrics dt {color:hsl(var(--muted-foreground));margin-bottom:.35rem}
+.quality-grid table {table-layout:fixed}
+.quality-grid th:first-child {width:19%}
+.quality-grid th:last-child {width:14%}
+@container (max-width:1100px) {
+  .quality-grid :is(table,tbody) {display:block}
+  .quality-grid thead {display:none}
+  .quality-grid tr {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:1rem;padding-block:1rem}
+  .quality-grid tr :is(td,th) {padding:0;min-width:0}
+  .quality-grid tr th:first-child {width:auto;grid-column:1/-1}
+  .quality-grid td::before {content:attr(data-label);display:block;margin-bottom:.3rem;color:hsl(var(--muted-foreground))}
+}
+@container (max-width:540px) {
+  .statistics-view > section.panel {padding:.85rem}
+  [data-tour=reports] button[aria-pressed] {width:100%;text-align:left;padding:.6rem .8rem}
+  [data-tour=reports] select {margin-left:0;flex:1}
+  .statistics-view .heat-cell {min-height:42px}
+}
+.personal-settings {container-type:inline-size;overflow-wrap:anywhere}
+@container(max-width:520px) {
+  .personal-settings .panel {padding:.9rem}
+  .personal-settings .skin-sample {min-width:0}
+  .personal-settings label {min-width:0}
+  .personal-settings select {min-width:0;max-width:100%}
+  .personal-settings input[aria-label="Название тега"] {width:100%}
+}

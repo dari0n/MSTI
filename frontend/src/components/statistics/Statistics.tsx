@@ -28,7 +28,7 @@ export default function Statistics() {
   if (!available.includes(modules[0])) return <p>Нет доступа к статистике уязвимостей.</p>
   const active = available.find(m=>m.key===params.get('module')) ?? modules[0]
   const Panel = active.component
-  return <div className="space-y-4">
+  return <div className="statistics-view space-y-4">
     <div data-tour="reports" className="flex flex-wrap items-center gap-2 text-sm">
       {available.map(m => <button key={m.name} aria-pressed={m === active} onClick={() => update('module',m.key)}
         className="rounded-lg border px-4 py-3 aria-pressed:bg-primary/10 aria-pressed:text-primary">{m.name}</button>)}

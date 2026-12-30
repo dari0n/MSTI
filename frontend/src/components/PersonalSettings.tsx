@@ -18,7 +18,7 @@ const select='rounded-md border bg-card px-3 py-2 text-sm'
 export default function PersonalSettings(){
   const {prefs,change}=useWorkspace()
   const {user}=useAuth()
-  return <div className="max-w-4xl space-y-5">
+  return <div className="personal-settings max-w-4xl space-y-5">
     <section className="panel space-y-5 p-5 text-sm">
       <div data-tour="preferences"><h2 className="font-semibold">Рабочее пространство</h2>
         <p className="mt-1 text-xs text-muted-foreground">Настройки сохраняются для вашей учётной записи в этом браузере.</p>

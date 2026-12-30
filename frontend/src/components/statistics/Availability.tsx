@@ -1,3 +1,4 @@
+import { successRate } from '@/lib/reporting'
 import { SourceLinks } from '@/components/SourceLinks'
 import { useReport } from './useReport'
 import { formatDate } from '@/components/StatusBadge'
@@ -21,19 +22,32 @@ export default function Availability({days, revision}:{days:number;revision:numb
       <span>Ожидание · {pending}</span><span>Отключено · {data.sources.length-active.length}</span></div>
     <p className="text-xs leading-5 text-muted-foreground">По результатам планового и ручного сбора. Доля успешных запусков за период не измеряет время работы сайта. Дни указаны в UTC.</p>
     <div className="flex flex-wrap gap-4 text-xs"><span>🟩 Без ошибок</span><span>🟨 Часть проверок не прошла</span><span>🟥 Все завершились ошибкой</span><span>⬜ Нет данных</span></div>
-    <div className="overflow-auto"><table className="w-full whitespace-nowrap text-left text-xs">
-      <thead><tr>{['Источник','Сейчас','Успешно','Последний успех','Следующий запуск',...data.days.map(d=>d.slice(5).split('-').reverse().join('.'))].map(h=><th key={h} className="px-2 py-3 font-medium text-muted-foreground">{h}</th>)}</tr></thead>
-      <tbody>{[...data.sources].sort((a,b)=>Number(['FRESH','DISABLED'].includes(a.state))-Number(['FRESH','DISABLED'].includes(b.state))).map(s=>{
-        const ok=s.daily.reduce((sum,[n])=>sum+n,0),total=s.daily.reduce((sum,[a,b])=>sum+a+b,0)
-        return <tr key={s.id} className="border-t"><th className="sticky left-0 bg-card p-2">{s.name}{s.base_url && <SourceLinks compact links={[{kind:"Лента",url:s.base_url}]} />}</th>
-          <td className="p-2">{states[s.state]}{s.failures>0&&s.state==='ERROR'?' · подряд '+s.failures:''}</td>
-          <td className="p-2">{total?Math.round(100*ok/total)+'% · '+ok+'/'+total:'—'}</td>
-          <td className="p-2">{s.last_success?formatDate(s.last_success):'—'}</td>
-          <td className="p-2">{s.next_run?formatDate(s.next_run):'—'}</td>
-          {s.daily.map(([a,b],i)=><td key={i} className="p-1"><span className={'block rounded py-2 text-center '+(b?a?'bg-amber-400/30':'bg-red-400/40':a?'bg-emerald-400/30':'bg-secondary')}
-            title={data.days[i]+' · успешно '+a+' · ошибок '+b}>{a+b?a+'/'+(a+b):'—'}</span></td>)}
-        </tr>
-      })}</tbody>
-    </table></div>
+    <div className="space-y-4">
+      {[...data.sources].sort((a,b)=>Number(['FRESH','DISABLED'].includes(a.state))-Number(['FRESH','DISABLED'].includes(b.state))).map(s=>{
+        const ok=s.daily.reduce((sum,[n])=>sum+n,0)
+        const total=s.daily.reduce((sum,[a,b])=>sum+a+b,0)
+        return <article key={s.id} className="rounded-xl border bg-background/40 p-3 sm:p-4">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">{s.name}</h3>
+            <span className={'rounded-md px-2 py-1 text-xs font-medium '+(
+              s.state==='ERROR'?'bg-red-400/10 text-red-200':s.state==='FRESH'?'bg-emerald-400/10 text-emerald-200':'bg-secondary'
+            )}>{states[s.state]}{s.failures>0&&s.state==='ERROR'?' · подряд '+s.failures:''}</span>
+          </header>
+          {s.base_url && <SourceLinks compact links={[{kind:'Лента',url:s.base_url}]} />}
+          <dl className="source-metrics my-4 grid gap-3 text-xs tabular-nums">
+            <div><dt>Успешно</dt><dd>{successRate(ok,total)}</dd></div>
+            <div><dt>Последний успех</dt><dd>{s.last_success?formatDate(s.last_success):'—'}</dd></div>
+            <div><dt>Следующий запуск</dt><dd>{s.next_run?formatDate(s.next_run):'—'}</dd></div>
+          </dl>
+          <ol className="source-days grid gap-1 text-center text-xs tabular-nums" aria-label="Успешные запуски по дням">
+            {s.daily.map(([a,b],i)=><li key={data.days[i]} className="min-w-0">
+              <time className="text-muted-foreground" dateTime={data.days[i]}>{data.days[i].slice(5).split('-').reverse().join('.')}</time>
+              <span className={'mt-1 block rounded py-2 '+(b?a?'bg-amber-400/30':'bg-red-400/40':a?'bg-emerald-400/30':'bg-secondary')}
+                title={data.days[i]+' · успешно '+a+' · ошибок '+b}>{a+b?a+'/'+(a+b):'—'}</span>
+            </li>)}
+          </ol>
+        </article>
+      })}
+    </div>
   </section>
 }

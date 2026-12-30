@@ -10,7 +10,7 @@ export function inspectLayout(root) {
     getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 1
   const control = 'button,a[href],input,select,textarea,summary,[role=tab],[role=button]'
   const targets = [...root.querySelectorAll(control)].filter(visible)
-  const layers = [root,...root.querySelectorAll('main,header,section,article,form,.panel,.tg-message,.chat-table,.feed-list,.review-scroll,.review-actions')]
+  const layers = [root,...root.querySelectorAll('main,header,section,article,form,.panel,.tg-message,.chat-table,.feed-list,.review-scroll,.review-actions,.heat-grid,.quality-grid,.source-days,.personal-settings')]
   if (document.documentElement.scrollWidth > viewport + tolerance) problems.add('horizontal: document')
   for (const el of layers.filter(visible)) {
     const box = el.getBoundingClientRect()

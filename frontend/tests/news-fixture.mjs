@@ -8,12 +8,22 @@ export async function mockNews(page) {
   const review={id:'abc',subject:item.cve_id,title:'Изменение оценки уязвимости',chat_title:chat.title,status:'PENDING',
     reason_code:'APPROVAL_REQUIRED',severity:'HIGH',history:[],matched_products:[],created_at:'2026-12-01T08:00:00Z',
     text:item.cve_id+'\n🔵 '+ 'services.example.longComponent/'.repeat(50)+'\nhttps://example.org/advisory'}
+  const days=Array.from({length:30},(_,i)=>'2026-12-'+String(i+1).padStart(2,'0'))
+  const source={id:'test',name:'Демонстрационный источник бюллетеней безопасности',type:'NVD_CVE',
+    base_url:'https://example.org/advisories',freshness:'STALE',failed:1,succeeded:999,received:23000,created:10,updated:65,
+    duration_ms:3100,last_success_at:'2026-12-29T09:00:00Z'}
   const writes=[]
   await page.route('**/api/v1/**',route=>{
     const req=route.request(), path=new URL(req.url()).pathname
     if(req.method()!=='GET')writes.push(path)
     const reply=json=>route.fulfill({json})
-    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','source:write','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','source:write','source:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/vulnerability-tags'))return reply([{label:'Exchange',count:16},{label:'OWA',count:8}])
+    if(path.endsWith('/heatmap'))return reply({days,cells:days.map((day,i)=>({day,band:'critical',count:i+1})),sample:[item.cve_id]})
+    if(path.endsWith('/quality'))return reply({sources:[source]})
+    if(path.endsWith('/availability'))return reply({days,as_of:'2026-12-30T10:00:00Z',sources:[{...source,state:'ERROR',
+      failures:1,last_success:source.last_success_at,next_run:'2026-12-30T11:00:00Z',
+      daily:days.map((_,i)=>i===29?[13,1]:[34,0])}]})
     if(path.endsWith('/moderation'))return reply({items:[review],total:1})
     if(path.endsWith('/moderation/abc'))return reply(review)
     if(path.endsWith('/vulnerabilities'))return reply({items:[item],total:1,limit:50,offset:0})
