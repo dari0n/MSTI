@@ -47,3 +47,4 @@ Thumbs.db
 # Packaging workspace and generated archive
 /src/
 /mailsec-intelligence-with-git.zip
+/frontend/visual-report/

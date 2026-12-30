@@ -70,6 +70,13 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: bash tests/run-web.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-report
+          path: frontend/visual-report/
+          retention-days: 14
+          if-no-files-found: error
       - run: npm run lint
   infrastructure:
     runs-on: ubuntu-latest

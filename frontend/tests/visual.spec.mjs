@@ -1,0 +1,69 @@
+import { test, expect } from '@playwright/test'
+import { inspectLayout } from './layout-audit.mjs'
+import { mockNews } from './news-fixture.mjs'
+
+const base = process.env.TEST_WEB_URL || 'http://127.0.0.1:3100'
+const sizes = [[1920,1080],[1536,864],[1366,768],[1280,720],[768,1024],[390,844],[320,568]]
+
+test('layout detector catches overlap, clipping and horizontal overflow', async ({page})=>{
+  await page.setContent('<button style="position:absolute;left:5px;top:5px">First</button><button style="position:absolute;left:8px;top:6px">Second</button><p style="width:8px;overflow:hidden">Unbreakable</p><div style="width:200vw"></div>')
+  const issues=await page.locator('body').evaluate(inspectLayout)
+  for(const type of ['horizontal','clipped','overlap'])expect(issues.some(x=>x.startsWith(type+':'))).toBe(true)
+})
+
+for (const [width,height] of sizes) for (const theme of ['light','dark']) {
+  const id=width+'x'+height+'-'+theme
+  test('visual '+id,async({page},info)=>{
+    test.setTimeout(90000)
+    await page.setViewportSize({width,height})
+    await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'})
+    await page.addInitScript(theme=>{
+      localStorage.setItem('msti.9.reader.welcome','done')
+      localStorage.setItem('msti.9.reader.prefs',JSON.stringify({theme,motion:false,resume:false}))
+    },theme)
+    const {item,writes}=await mockNews(page)
+    async function inspect(view,selector='body') {
+      await test.step(view,async()=>{
+        await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+        const layer=page.locator(selector)
+        await expect(layer).toBeVisible()
+        await page.evaluate(async()=>{
+          await document.fonts.ready
+          await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity)
+            .map(a=>a.finished.catch(()=>{})))
+        })
+        const image=await page.screenshot({animations:'disabled',caret:'hide',fullPage:selector==='body'})
+        await info.attach(id+'-'+view+'.png',{body:image,contentType:'image/png'})
+        const problems=await layer.evaluate(inspectLayout)
+        if(problems.length)console.log(id,view,problems.join(' | '))
+        expect.soft(problems,id+' '+view).toEqual([])
+      })
+    }
+    await page.goto(base+'/vulnerabilities')
+    const entry=page.getByRole('button',{name:item.cve_id,exact:true})
+    await expect(entry).toBeVisible()
+    await inspect('feed')
+    await entry.click()
+    const card=page.locator('[data-feed-card]')
+    await expect(card.locator('#bulletin-life li')).toHaveCount(2)
+    await card.getByText('Версии и условия').click()
+    await card.evaluate(el=>el.scrollTop=0)
+    await inspect('card','[data-feed-card]')
+    await card.locator('#bulletin-life').evaluate(el=>el.scrollIntoView({block:'start'}))
+    await inspect('events','[data-feed-card]')
+    await page.goto(base+'/chats')
+    const hourly=page.getByRole('button',{name:'Сводка за час →'})
+    await expect(hourly).toBeVisible()
+    await inspect('channels')
+    await hourly.click()
+    await page.getByText('Предпросмотр сводки').click()
+    await expect(page.locator('.tg-message')).toContainText('CVSS 6.5')
+    await inspect('digest','.publication-history')
+    await page.goto(base+'/moderation')
+    await page.locator('.review-row').click()
+    await page.getByText('Показать сообщение целиком').click()
+    await expect(page.getByRole('button',{name:'Одобрить',exact:true})).toBeInViewport()
+    await inspect('review','.review-dialog')
+    expect(writes).toEqual([])
+  })
+}

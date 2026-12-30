@@ -1,0 +1,29 @@
+export async function mockNews(page) {
+  const item={id:'13072cab-b262-49e9-aae9-e73d05e02677',cve_id:'CVE-2099-4567',title:'Mail issue',
+    canonical_summary:'Ошибка проверки данных.',version:3,sources:['CISA_KEV'],categories:[],snapshots_count:3,
+    cvss_vector:'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',cvss_score:9.8,
+    affected_products:[{vendor:'Example',product:'Mail',cpe23:'x'.repeat(190),conditions:{},
+      version_ranges:[{id:'x',status:'AFFECTED',version_scheme:'SEMVER',fixed:'2.7.1',introduced:'1.0',exact_versions:[],excluded_versions:[]}]}]}
+  const chat={id:'a',title:'Team',enabled:true,settings:{publication_mode:'PRIORITY_CVE'},telegram_chat_id:'-1001'}
+  const review={id:'abc',subject:item.cve_id,title:'Изменение оценки уязвимости',chat_title:chat.title,status:'PENDING',
+    reason_code:'APPROVAL_REQUIRED',severity:'HIGH',history:[],matched_products:[],created_at:'2026-12-01T08:00:00Z',
+    text:item.cve_id+'\n🔵 '+ 'services.example.longComponent/'.repeat(50)+'\nhttps://example.org/advisory'}
+  const writes=[]
+  await page.route('**/api/v1/**',route=>{
+    const req=route.request(), path=new URL(req.url()).pathname
+    if(req.method()!=='GET')writes.push(path)
+    const reply=json=>route.fulfill({json})
+    if(path.endsWith('/auth/me'))return reply({user:{id:'reader',email:'reader@example.org',roles:['ADMIN'],permissions:['vulnerability:read','telegram:read','publication:read','moderation:read','moderation:approve']},csrf_token:'test'})
+    if(path.endsWith('/moderation'))return reply({items:[review],total:1})
+    if(path.endsWith('/moderation/abc'))return reply(review)
+    if(path.endsWith('/vulnerabilities'))return reply({items:[item],total:1,limit:50,offset:0})
+    if(path.endsWith('/timeline'))return reply({items:[],version:3})
+    if(path.endsWith('/lifecycle'))return reply(['Обнаружено','Изменилась оценка CVSS · 5 → 9.8'].map((label,i)=>({at:'2026-12-29T0'+i+':00:00Z',source:'Example',label,gap_seconds:i*3600})))
+    if(path.endsWith(item.id))return reply(item)
+    if(path.endsWith('/telegram/chats'))return reply({items:[chat],total:1})
+    if(path.endsWith('/publications'))return reply([{id:'p',kind:'CVE_HOURLY',status:'PENDING',delivery_key:'x'.repeat(120),
+      hourly_preview:'Сводка за час · 1 CVE\n• CVE-2099-1234 · CVSS 6.5',next_attempt_at:'2099-01-01T00:00:00Z'}])
+    return reply([])
+  })
+  return {item,writes}
+}
