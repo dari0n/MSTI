@@ -1217,3 +1217,61 @@ def test_hourly_first_score_and_legacy_update():
     )
     assert "Опубликован CVSS 5.1" in text
     assert "Обновление · CVSS 4.8" in text
+
+
+async def test_lifecycle_tracks_later_fixes_and_hourly_preview(app):
+    from app.services.chats import list_publications
+    from app.services.statistics import lifecycle
+
+    async with app.state.sessionmaker() as db:
+        chat = _chat(-998815, "Preview", [], mode="PRIORITY_CVE")
+        chat.settings.edit_updates = True
+        db.add(chat)
+        subject = "CVE-2099-8811"
+        for n, score in enumerate((4.1, 5.2, 5.2, 6.1)):
+            products = (
+                [
+                    {
+                        "vendor": "Demo",
+                        "product": "Mail",
+                        "version_ranges": [
+                            {
+                                "version_scheme": "SEMVERS",
+                                "introduced": "1.0.0",
+                                "fixed": f"1.0.{n}",
+                            }
+                        ],
+                    }
+                ]
+                if n
+                else []
+            )
+            record = await _ingest(db, subject, score, products, summary=f"Revision {n}")
+            await db.commit()
+        events = await lifecycle(db, record.id)
+        labels = [e["label"] for e in events]
+        assert sum("Впервые получены сведения" in label for label in labels) == 1
+        assert labels.count("Обновлены сведения об исправлениях") == 2
+        assert "Изменены затронутые версии" in labels
+        assert "Изменилась оценка CVSS · 5.2 → 6.1" in labels
+        assert sum("Изменилась оценка" in label for label in labels) == 2
+        assert (await list_publications(db))[0].hourly_preview is None
+        preview = (await list_publications(db, chat_id=chat.id))[0].hourly_preview
+        assert subject in preview and "6.1" in preview
+        # Legacy records may not contain structured facts. Never infer a withdrawal.
+        from app.models.intelligence import VulnerabilitySnapshot
+
+        last = await db.scalar(
+            select(VulnerabilitySnapshot).order_by(VulnerabilitySnapshot.revision.desc())
+        )
+        db.add(
+            VulnerabilitySnapshot(
+                vulnerability_id=record.id,
+                source_item_id=last.source_item_id,
+                revision=last.revision + 1,
+                content_hash="f" * 64,
+                snapshot_json={"facts": {}},
+            )
+        )
+        await db.flush()
+        assert await lifecycle(db, record.id) == events

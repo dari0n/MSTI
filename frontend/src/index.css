@@ -333,3 +333,36 @@ html {scrollbar-gutter:stable}
 .bulletin-links button:hover {text-decoration:underline}
 .bulletin-part {min-width:0;border-top:1px solid hsl(var(--border));padding-top:1rem;scroll-margin-top:.75rem}
 .bulletin-part > h3 {font-size:1.05rem;font-weight:650;letter-spacing:-.015em;display:flex;align-items:center;gap:.55rem}
+
+.publication-history, [data-feed-card] {
+  grid-template-columns: minmax(0,1fr);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.publication-history > *, [data-feed-card] > * {min-width:0}
+.vuln-context summary, .publication-history summary {min-height:40px;line-height:1.65}
+.vuln-context summary::marker, .publication-history summary::marker {color:hsl(var(--primary))}
+[data-feed-card] .bulletin-links button {border-radius:.5rem;padding-inline:.65rem;background:hsl(var(--primary)/.07)}
+[data-feed-card] .bulletin-links button:hover {background:hsl(var(--primary)/.14)}
+@container (max-width:400px) {
+  [data-feed-card] .bulletin-links {gap:.4rem}
+  [data-feed-card] .bulletin-links button {font-size:.8rem;padding-inline:.5rem}
+  .vuln-context {padding:.75rem}
+}
+.chat-list {min-width:0;container-type:inline-size}
+.chat-list form, .chat-list form > div {min-width:0}
+@container (max-width:960px) {
+  .chat-table :is(table,tbody) {display:block;min-width:0;width:100%}
+  .chat-table thead {display:none}
+  .chat-table tr {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;padding:1rem}
+  .chat-table tbody td {display:block;padding:0;min-width:0;overflow-wrap:anywhere}
+  .chat-table td:first-child .truncate {max-width:100%;white-space:normal}
+  .chat-table td:nth-child(3), .chat-table td:nth-child(4), .chat-table td:last-child {grid-column:1/-1}
+  .chat-table td:nth-child(5) {display:none}
+  .chat-table td:last-child > div {justify-content:space-between;flex-wrap:wrap;border-top:1px solid hsl(var(--border));padding-top:.5rem}
+  .chat-table .table-button {min-height:44px;min-width:44px}
+}
+@container (max-width:360px) {
+  .chat-table tr {grid-template-columns:minmax(0,1fr);padding:.75rem}
+  .chat-table td:nth-child(2) {grid-row:2}
+}

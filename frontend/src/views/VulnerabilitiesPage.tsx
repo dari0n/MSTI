@@ -27,25 +27,11 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatDate } from '@/components/StatusBadge'
 import { api, errorMessage, request } from '@/lib/api'
-import type { VersionRange, Vulnerability, VulnerabilityDetail } from '@/types'
+import { VulnerabilityContext } from '@/components/VulnerabilityContext'
+import type { Vulnerability, VulnerabilityDetail } from '@/types'
 
 type Entry = Vulnerability & { favorite: boolean; changed: boolean; version: number }
 interface Feed { position?: number|null; new_count?:number; as_of?:string; items: Entry[]; total: number; limit: number; offset: number }
-
-function formatVersionRange(range: VersionRange) {
-  const parts: string[] = []
-  if (range.all_versions) parts.push('все версии')
-  if (range.exact_versions.length) parts.push(`точно: ${range.exact_versions.join(', ')}`)
-  if (range.introduced) parts.push(`с ${range.introduced}`)
-  if (range.start_including) parts.push(`≥ ${range.start_including}`)
-  if (range.start_excluding) parts.push(`> ${range.start_excluding}`)
-  if (range.fixed) parts.push(`исправлено в ${range.fixed}`)
-  if (range.last_affected) parts.push(`последняя уязвимая ${range.last_affected}`)
-  if (range.end_including) parts.push(`≤ ${range.end_including}`)
-  if (range.end_excluding) parts.push(`< ${range.end_excluding}`)
-  if (range.excluded_versions.length) parts.push(`кроме ${range.excluded_versions.join(', ')}`)
-  return `${range.status === 'UNAFFECTED' ? 'Не затронуто' : 'Затронуто'} · ${range.version_scheme} · ${parts.join(' · ')}`
-}
 
 const noTags: string[] = []
 
@@ -258,7 +244,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         {previous.id===item.id&&<span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">Здесь остановились</span>}
         {previous.asOf&&Date.parse(item.first_seen_at)>Date.parse(previous.asOf)&&<span className="text-xs text-primary">Новая</span>}
         {item.changed && <button className="rounded bg-amber-400/10 px-2 py-1 text-amber-300 hover:underline" onClick={() => openDetail(item, 'history')}>Что изменилось?</button>}</div>
-        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted-foreground">{bulletinText(item).body}</p>}
+        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{bulletinText(item).body}</p>}
         {!!item.possible_duplicates?.length && <details className="my-2 text-xs">
           <summary className="cursor-pointer text-amber-300">Возможный дубль · общая ссылка</summary>
           <div className="mt-2 flex flex-wrap gap-2">{item.possible_duplicates.map(id=><Link key={id} href={feedUrl('all',id)} className="text-primary hover:underline">{id}</Link>)}</div>
@@ -306,6 +292,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
         </nav>
         <section id="bulletin-card" className="bulletin-part space-y-4">
           <h3>Карточка</h3>
+          <VulnerabilityContext detail={detail} />
           <div className="space-y-2">
             {/[A-Za-z]{3,}/.test(copy.body) ? <Translation text={copy.body}/> :
               <p className="whitespace-pre-wrap text-sm leading-6">{copy.body || 'Описание не предоставлено источником.'}</p>}
@@ -318,16 +305,17 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
             setDetail(current => current?.id === detail.id ? { ...current, tags: next } : current)
             void load(feed.offset)
           }} />
-          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}<div><h3 className="mb-3 text-sm font-semibold">Затронутые продукты</h3>{detail.affected_products.length === 0 ? <p className="text-xs text-muted-foreground">Структурированные продукты не предоставлены этим источником.</p> : <div className="max-h-64 space-y-2 overflow-y-auto">{detail.affected_products.map((product, index) => <div key={`${product.cpe23}-${index}`} className="rounded-md border border-border p-3 text-xs"><div className="font-medium">{[product.vendor, product.product].filter(Boolean).join(' · ') || (product.cpe23 ? 'CPE configuration' : 'Продукт не указан источником')}</div>{product.cpe23 && <code className="mt-1 block break-all text-[10px] text-muted-foreground">{product.cpe23}</code>}{typeof product.conditions.vulnerable_version_range === 'string' && <code className="mt-1 block break-all text-[10px] text-muted-foreground">Исходный диапазон: {product.conditions.vulnerable_version_range}</code>}{product.version_ranges.map((range) => <code key={range.id} className="mt-1 block break-all rounded bg-secondary/50 p-1.5 text-[10px] text-muted-foreground">{formatVersionRange(range)}</code>)}{product.patch_status === 'PATCH_AVAILABLE' && <div className="mt-1 text-[10px] text-primary">Patch: {String(product.conditions.first_patched_version || 'доступен')}</div>}</div>)}</div>}</div><div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
+          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}
+          <div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
           <section className="space-y-2"><h3 className="field-label">Первоисточники</h3><SourceLinks links={detail.source_links} kinds={detail.sources} /></section>
         </section>
         <section id="bulletin-life" className="bulletin-part">
           <h3>События</h3>
-          <Lifecycle id={detail.id}/>
+          <Lifecycle id={detail.id} revision={detail.version}/>
         </section>
         <section id="bulletin-history" className="bulletin-part">
           <h3>История <span className="text-sm text-muted-foreground">{detail.snapshots_count}</span></h3>
-          <Timeline id={detail.id}/>
+          <Timeline key={detail.version} id={detail.id}/>
         </section>
         {canPost && <section id="bulletin-post" className="bulletin-part">
           <h3>Пост в Telegram</h3>

@@ -107,6 +107,7 @@ export interface Publication {
   publication_reason: string
   telegram_message_id: number | null
   attempt_count: number
+  hourly_preview?: string | null
   scheduled?: boolean
   edited?: boolean
   next_attempt_at: string | null

@@ -144,37 +144,45 @@ async def lifecycle(db, vid):
         )
         if modified and modified != published:
             add(modified, "Последнее обновление источника", kind)
-    seen = set()
+    by_item = {}
     for snap in await db.scalars(
         select(VulnerabilitySnapshot)
         .where(VulnerabilitySnapshot.vulnerability_id == vid)
-        .order_by(VulnerabilitySnapshot.created_at)
+        .order_by(VulnerabilitySnapshot.created_at, VulnerabilitySnapshot.revision)
     ):
         data, _ = facts(snap)
         kind = snap.snapshot_json.get("source_type") or "MSTI"
-        for field, label in [
-            ("score", "Впервые получена оценка CVSS"),
-            ("patches", "Впервые получены сведения об исправлении"),
-        ]:
-            if field in seen:
+        # Compare revisions of a single advisory, never different scoring authorities.
+        state = by_item.setdefault(snap.source_item_id, {})
+        score = data.get("score")
+        if score is not None:
+            old = state.get("score")
+            if old is None:
+                add(snap.created_at, f"Впервые получена оценка CVSS · {score}", kind)
+            elif old != score:
+                add(snap.created_at, f"Изменилась оценка CVSS · {old} → {score}", kind)
+            state["score"] = score
+        for field, label in (
+            ("patches", "Обновлены сведения об исправлениях"),
+            ("versions", "Изменены затронутые версии"),
+        ):
+            if field not in data:
                 continue
-            if field == "score" and data.get(field) is None:
-                continue
-            if field == "patches" and not any(
-                str(x).endswith(" · доступно исправление")
-                or any(ch.isdigit() for ch in str(x).split(" · ")[-1])
-                for x in data.get(field, [])
-            ):
-                continue
-            seen.add(field)
-            add(snap.created_at, label + (f" · {data[field]}" if field == "score" else ""), kind)
-        if len(seen) == 2:
-            break
+            values = set(data[field])
+            if field == "patches" and values and "had_patch" not in state:
+                state["had_patch"] = True
+                add(snap.created_at, "Впервые получены сведения об исправлении", kind)
+            elif field in state and state[field] != values:
+                add(snap.created_at, label, kind)
+            state[field] = values
     previous = None
     ordered = []
+    seen = set()
     for event in sorted(events, key=lambda e: e["at"]):
-        if event in ordered:
+        identity = (event["at"], event["source"], event["label"])
+        if identity in seen:
             continue
+        seen.add(identity)
         ordered.append(event)
     for event in ordered:
         event["gap_seconds"] = int((event["at"] - previous).total_seconds()) if previous else None

@@ -123,6 +123,7 @@ class PublicationOut(BaseModel):
     scheduled: bool = False
     edited: bool = False
     subject: str | None = None
+    hourly_preview: str | None = None
     status: str
     publication_reason: str
     telegram_message_id: int | None

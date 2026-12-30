@@ -404,6 +404,13 @@ async def list_publications(
     output = []
     for item in result.scalars().all():
         publication = PublicationOut.model_validate(item)
+        if (
+            chat_id
+            and item.kind == "CVE_HOURLY"
+            and item.status in {"PENDING", "RETRY_SCHEDULED"}
+            and item.payload.get("entries")
+        ):
+            publication.hourly_preview = item.payload.get("text")
         publication.scheduled = bool(item.payload.get("scheduled_at"))
         publication.edited = bool(item.payload.get("edit_id"))
         publication.subject = str(item.payload.get("subject") or "") or None
