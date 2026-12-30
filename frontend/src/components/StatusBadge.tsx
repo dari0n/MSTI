@@ -16,5 +16,8 @@ export function StatusBadge({ status }: { status: string }) {
 
 export function formatDate(value: string | null) {
   if (!value) return '—'
-  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value))
+  // SQLite supplies naive UTC timestamps. Keep explicit offsets and calendar dates intact.
+  const timestamp = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value) ? value+'Z' : value
+  if (!Number.isFinite(Date.parse(timestamp))) return '—'
+  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp))
 }

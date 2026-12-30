@@ -32,7 +32,7 @@ from app.models.intelligence import (
     VulnerabilityTag,
 )
 from app.schemas.intelligence import SourceCreate, SourceOut, SourceUpdate, SyncResult
-from app.services import enrichment
+from app.services import consolidate, enrichment, evidence
 from app.services import tags as tag_service
 from app.services.audit import add_audit
 from app.services.categories import classify_categories, merge_categories, vulnerability_categories
@@ -380,6 +380,14 @@ async def ingest_record(
             vulnerability.normalization_key = record.cve_id
             vulnerability.record_type = "CVE"
             vulnerability.cve = CVERecord(cve_id=record.cve_id)
+    elif (
+        vulnerability is not None
+        and linked_vulnerability is not None
+        and linked_vulnerability.id != vulnerability.id
+        and linked_vulnerability.cve is None
+        and record.cve_id
+    ):
+        await consolidate.merge(db, linked_vulnerability, vulnerability)
     first_seen = vulnerability is None
     if first_seen:
         vulnerability = Vulnerability(
@@ -394,32 +402,20 @@ async def ingest_record(
             vulnerability.cve = None
         db.add(vulnerability)
         await db.flush()
-    if source.type in {"NVD_CVE", "CVE_ORG"} or not vulnerability.canonical_summary:
+    if changed and (source.type in {"NVD_CVE", "CVE_ORG"} or not vulnerability.canonical_summary):
         vulnerability.title = record.title
         vulnerability.canonical_summary = record.summary
     vulnerability.last_seen_at = utcnow()
-    if changed:
+    if changed and not first_seen:
         vulnerability.version += 1
     cve = vulnerability.cve
     old_score = float(cve.cvss_score) if cve and cve.cvss_score is not None else None
-    if cve is not None:
-        authoritative = source.type in {"NVD_CVE", "CVE_ORG"}
-        for field in ("published_at", "modified_at"):
-            if source.type == "CISA_KEV":
-                continue
-            value = getattr(record, field)
-            target = "last_modified_at" if field == "modified_at" else field
-            if value is not None and (authoritative or getattr(cve, target) is None):
-                setattr(cve, target, value)
-        for field in ("cvss_score", "cvss_version", "cvss_vector", "cvss_source"):
-            value = getattr(record, field)
-            same_source = record.cvss_source is not None and cve.cvss_source == record.cvss_source
-            if value is not None and (authoritative or getattr(cve, field) is None or same_source):
-                setattr(cve, field, value)
-        if record.cve_status is not None and (authoritative or cve.cve_status is None):
-            cve.cve_status = record.cve_status
-        if record.cwe_ids:
-            cve.cwe_ids = sorted(set(cve.cwe_ids or []) | set(record.cwe_ids))
+    statement = evidence.statement(source.type, record)
+    if cve is not None and changed:
+        rows = [] if first_seen else await evidence.current(db, vulnerability.id, item.id)
+        evidence.apply(cve, [*rows, (statement, record.published_at, record.modified_at)])
+    if evidence.inactive(statement["status"]):
+        record.products = []
     vulnerability.categories = merge_categories(
         vulnerability_categories(vulnerability),
         classify_categories(record.title, record.summary, record.cwe_ids),
@@ -446,6 +442,7 @@ async def ingest_record(
                     "summary": record.summary,
                     "raw": record.raw,
                     "facts": capture(record),
+                    "statement": statement,
                 },
             )
         )
@@ -482,6 +479,13 @@ async def ingest_record(
             existing.applicability_conditions = product.get("conditions") or {}
         synced_products.append((existing, product))
     await db.flush()
+    retained = {row.id for row, _ in synced_products}
+    for obsolete in await db.scalars(
+        select(AffectedProduct).where(
+            AffectedProduct.source_item_id == item.id, AffectedProduct.id.not_in(retained)
+        )
+    ):
+        await db.delete(obsolete)
     existing_ranges = await db.execute(
         select(AffectedVersionRange)
         .join(AffectedProduct, AffectedProduct.id == AffectedVersionRange.affected_product_id)
@@ -513,11 +517,21 @@ async def ingest_record(
     for key, item_range in ranges_by_identity.items():
         if key not in desired_identities:
             await db.delete(item_range)
-    if changed and notify:
+    queued = None
+    if changed and cve and not first_seen:
+        from app.services.hourly import waiting
+
+        queued = await waiting(db, vulnerability)
+    if changed and (notify or queued):
         from app.services.intelligence_publications import enqueue_vulnerability_notifications
 
         await enqueue_vulnerability_notifications(
-            db, vulnerability, first_seen=first_seen or promoted, previous_score=old_score
+            db,
+            vulnerability,
+            first_seen=first_seen or promoted,
+            previous_score=old_score,
+            queued=queued,
+            refresh_only=not notify,
         )
     return created, changed and not created
 
@@ -952,6 +966,7 @@ def vulnerability_to_out(vulnerability: Vulnerability, citations: list) -> dict:
         "cvss_score": float(cve.cvss_score) if cve and cve.cvss_score is not None else None,
         "cvss_version": cve.cvss_version if cve else None,
         "cvss_vector": cve.cvss_vector if cve else None,
+        "cvss_source": cve.cvss_source if cve else None,
         "cve_status": cve.cve_status if cve else None,
         "cwe_ids": (cve.cwe_ids or []) if cve else [],
         "categories": vulnerability_categories(vulnerability),
@@ -971,11 +986,17 @@ async def get_vulnerability(db: AsyncSession, vulnerability_id: UUID) -> dict:
     citations = await citations_for(db, [vulnerability_id])
     output = vulnerability_to_out(vulnerability, citations[vulnerability_id])
     output["version"] = vulnerability.version
+    output["assessments"] = evidence.resolve(await evidence.current(db, vulnerability_id))[1]
     output["tags"] = (await tag_service.tags_for(db, [vulnerability.id])).get(vulnerability.id, [])
     products = await db.execute(
         select(AffectedProduct)
         .where(AffectedProduct.vulnerability_id == vulnerability.id)
-        .limit(500)
+        .order_by(
+            AffectedProduct.vendor,
+            AffectedProduct.product,
+            AffectedProduct.cpe23,
+            AffectedProduct.id,
+        )
     )
     output["affected_products"] = [
         {

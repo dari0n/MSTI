@@ -250,7 +250,14 @@ class NVDConnector:
             ("cvssMetricV2", "2.0"),
         ):
             if cve.get("metrics", {}).get(key):
-                metric = cve["metrics"][key][0]
+                metric = min(
+                    cve["metrics"][key],
+                    key=lambda m: (
+                        m.get("type") != "Primary",
+                        m.get("source") or "",
+                        m.get("cvssData", {}).get("vectorString") or "",
+                    ),
+                )
                 metric_version = version
                 break
         data = metric.get("cvssData", {}) if metric else {}
@@ -651,6 +658,7 @@ class GitHubAdvisoriesConnector:
             cvss_version=version,
             cvss_vector=metric.get("vector_string") if metric else None,
             cvss_source="GitHub Advisory Database" if metric else None,
+            cve_status="WITHDRAWN" if value.get("withdrawn_at") else None,
             cwe_ids=sorted(
                 {
                     str(cwe["cwe_id"]).upper()

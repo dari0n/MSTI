@@ -2,7 +2,9 @@ export async function mockNews(page) {
   const item={id:'13072cab-b262-49e9-aae9-e73d05e02677',cve_id:'CVE-2099-4567',title:'Mail issue',
     canonical_summary:'Ошибка проверки данных.',version:3,sources:['CISA_KEV'],categories:[],snapshots_count:3,
     cvss_vector:'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',cvss_score:9.8,
-    affected_products:[{vendor:'Example',product:'Mail',cpe23:'x'.repeat(190),conditions:{},
+    assessments:[{source:'NVD_CVE',role:'Primary',author:'Vendor',score:9.8,version:'3.1'},
+      {source:'NVD_CVE',role:'Secondary',author:'Second team',score:5.5,version:'3.1',vector:'x'.repeat(130)}],
+    affected_products:[{vendor:'Environment',product:'Platform',conditions:{vulnerable:false},version_ranges:[]},{vendor:'Example',product:'Mail',cpe23:'x'.repeat(190),conditions:{},
       version_ranges:[{id:'x',status:'AFFECTED',version_scheme:'SEMVER',fixed:'2.7.1',introduced:'1.0',exact_versions:[],excluded_versions:[]}]}]}
   const chat={id:'a',title:'Team',enabled:true,settings:{publication_mode:'PRIORITY_CVE'},telegram_chat_id:'-1001'}
   const review={id:'abc',subject:item.cve_id,title:'Изменение оценки уязвимости',chat_title:chat.title,status:'PENDING',

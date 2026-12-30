@@ -294,6 +294,7 @@ export interface Vulnerability {
   canonical_summary: string
   cvss_score: number | null
   cvss_version: string | null
+  cvss_source?: string | null
   cvss_vector: string | null
   cve_status: string | null
   cwe_ids: string[]
@@ -324,6 +325,7 @@ export interface VersionRange {
 
 export interface VulnerabilityDetail extends Vulnerability {
   version: number
+  assessments?: Array<{source:string;author:string|null;role:string|null;score:number;version:string|null;vector:string|null}>
   affected_products: Array<{
     vendor: string
     product: string

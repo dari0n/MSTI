@@ -23,7 +23,8 @@ from app.models.intelligence import Vulnerability
 from app.models.system import Operation
 from app.models.telegram import Publication, PublicationHistory, TelegramChat
 from app.services.chats import publishing_globally_enabled
-from app.services.hourly import HOURLY, PRIORITY
+from app.services.evidence import inactive
+from app.services.hourly import HOURLY, PRIORITY, refresh_digest
 from app.services.intelligence_publications import auto_first_enabled, candidates
 from app.services.signals import ALERT
 from app.services.telegram_schedule import DIGEST, queue_digests, schedule
@@ -109,7 +110,7 @@ async def deliver_publication(
     if publication.kind == HOURLY:
         if chat.settings.publication_mode != PRIORITY or not await auto_first_enabled(db):
             blocked_reason = "Hourly delivery disabled"
-        elif not publication.payload.get("entries"):
+        elif not await refresh_digest(db, publication, chat.settings.edit_updates):
             blocked_reason = "All CVEs moved out of this digest"
     if publication.payload.get("event") == "score" and not chat.settings.edit_updates:
         blocked_reason = "CVSS notifications disabled"
@@ -134,6 +135,14 @@ async def deliver_publication(
         or chat.settings.daily_at != publication.payload["daily_at"]
     ):
         blocked_reason = "Digest disabled or changed"
+    if publication.kind == "VULNERABILITY_ALERT" and publication.payload.get("vulnerability_id"):
+        card = await db.get(
+            Vulnerability, UUID(publication.payload["vulnerability_id"]), populate_existing=True
+        )
+        if not card or (card.cve and inactive(card.cve.cve_status)):
+            blocked_reason = "CVE withdrawn or unavailable"
+        elif card.version != publication.payload["revision"]:
+            blocked_reason = "Card changed before delivery"
     if publication.payload.get("edit_id") or publication.payload.get("scheduled_at"):
         current = await db.get(
             Vulnerability, UUID(publication.payload["vulnerability_id"]), populate_existing=True
@@ -237,6 +246,23 @@ async def deliver_publication(
                     "translated": "Описание доступно в первоисточнике." not in text
                     or "Машинный перевод · EN → RU" in text,
                 }
+        # Translation can take seconds. Re-read after the SENDING commit and translation.
+        if publication.kind == "VULNERABILITY_ALERT" and publication.payload.get(
+            "vulnerability_id"
+        ):
+            latest = await db.get(
+                Vulnerability, UUID(publication.payload["vulnerability_id"]), populate_existing=True
+            )
+            if (
+                not latest
+                or latest.version != publication.payload["revision"]
+                or (latest.cve and inactive(latest.cve.cve_status))
+            ):
+                history.status = publication.status = "BLOCKED"
+                history.redacted_error = publication.last_error = "Card changed during delivery"
+                await _finish_operation(db, publication, "FAILED", publication.last_error)
+                await db.commit()
+                return publication
         options = {}
         if ".onion" in text.lower():
             options["disable_web_page_preview"] = True

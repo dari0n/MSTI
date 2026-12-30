@@ -83,7 +83,7 @@ export default function Heatmap({days,revision}:{days:number;revision:number}) {
       {tags.length<8 && options?.data?.filter(t=>!tags.includes(t.label)).slice(0,6).map(t=><button style={chipStyle(prefs,t.label)} key={t.label}
         className="rounded-lg border p-2 hover:bg-accent" onClick={()=>{change({toggleTag:t.label});setQuery('')}}>+ {t.label}</button>)}
     </div>
-    <p className="text-xs text-muted-foreground">Цвет показывает уровень CVSS. Чем насыщеннее ячейка, тем больше новых записей. Нажмите на число, чтобы открыть список.</p>
+    <p className="text-xs text-muted-foreground">День первого импорта в MSTI. Отозванные, отклонённые записи и подтверждённые дубликаты исключены. Цвет показывает текущий CVSS. Чем насыщеннее ячейка, тем больше новых записей. Нажмите на число, чтобы открыть список.</p>
     {!data ? <p role="status">{result?.error || 'Обновление…'}</p> : <>
       <div className="flex flex-wrap items-baseline gap-3"><strong className="text-3xl tabular-nums">{total}</strong> за период
         <span className="ml-auto text-xs text-muted-foreground">0</span>

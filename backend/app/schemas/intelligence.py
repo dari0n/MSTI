@@ -118,6 +118,7 @@ class VulnerabilityOut(BaseModel):
     canonical_summary: str
     cvss_score: float | None
     cvss_version: str | None
+    cvss_source: str | None = None
     cvss_vector: str | None
     cve_status: str | None
     cwe_ids: list[str]
@@ -174,5 +175,6 @@ class TagOut(BaseModel):
 class VulnerabilityDetailOut(VulnerabilityOut):
     version: int
     tags: list[TagOut] = Field(default_factory=list)
+    assessments: list[dict] = []
     affected_products: list[AffectedProductOut]
     snapshots_count: int

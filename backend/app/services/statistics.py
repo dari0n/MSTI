@@ -18,6 +18,7 @@ from app.models.intelligence import (
 )
 from app.models.telegram import Publication
 from app.services.collection_report import collection_report
+from app.services.evidence import INACTIVE
 from app.services.references import reference
 from app.services.tags import normalize
 from app.services.timeline import facts
@@ -45,7 +46,10 @@ async def heatmap(db, days, tags, minimum, maximum, unknown, cell=None):
         select(day, band, func.count())
         .select_from(Vulnerability)
         .outerjoin(Vulnerability.cve)
-        .where(seen.between(start, now))
+        .where(
+            seen.between(start, now),
+            func.upper(func.coalesce(CVERecord.cve_status, "")).not_in(INACTIVE),
+        )
     )
     allowed = score.between(minimum, maximum)
     stmt = stmt.where(allowed | score.is_(None) if unknown else allowed)
@@ -198,6 +202,15 @@ async def lifecycle(db, vid, *, publications=False):
         # Compare revisions of a single advisory, never different scoring authorities.
         state = by_item.setdefault(snap.source_item_id, {})
         url = citations.get(snap.source_item_id)
+        statement = snap.snapshot_json.get("statement", {})
+        status = statement.get("status")
+        if (
+            status
+            and status != state.get("status")
+            and (state.get("status") or status.upper() in INACTIVE)
+        ):
+            add(snap.created_at, f"Получен статус · {status}", kind, url=url)
+        state["status"] = status
         score = data.get("score")
         if score is not None:
             old = state.get("score")

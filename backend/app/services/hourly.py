@@ -104,3 +104,61 @@ async def route_priority(db, chat, payload, score, pending):
     digest.payload = {**digest.payload, "entries": entries, "text": digest_text(entries)}
     await db.flush()
     return True
+
+
+async def waiting(db, vulnerability):
+    # Only refresh posts already selected for delivery. Never broadcast an archive import.
+    from app.services.evidence import inactive
+
+    cve = vulnerability.cve
+    selected = {}
+    for post in await db.scalars(
+        select(Publication).where(
+            Publication.status.in_(["PENDING", "RETRY_SCHEDULED"]),
+            Publication.kind.in_([HOURLY, "VULNERABILITY_ALERT"]),
+        )
+    ):
+        data = post.payload
+        entries = dict(data.get("entries", {}))
+        entry = entries.get(cve.cve_id)
+        direct = (
+            data.get("automatic_first")
+            and data.get("live_cve")
+            and data.get("vulnerability_id") == str(vulnerability.id)
+        )
+        if not entry and not direct:
+            continue
+        event = (entry or data).get("event", "new")
+        if inactive(cve.cve_status) or (event == "score" and cve.cvss_score is None):
+            if entry:
+                entries.pop(cve.cve_id)
+                post.payload = {**data, "entries": entries, "text": digest_text(entries)}
+            else:
+                post.status = "BLOCKED"
+                post.last_error = "CVE withdrawn or rating removed"
+        else:
+            selected[post.chat_id] = event
+    return selected
+
+
+async def refresh_digest(db, post, updates):
+    from app.models.intelligence import CVERecord
+    from app.services.evidence import inactive
+
+    entries = post.payload.get("entries", {})
+    fresh = {}
+    for cve in await db.scalars(
+        select(CVERecord)
+        .where(CVERecord.cve_id.in_(entries))
+        .execution_options(populate_existing=True)
+    ):
+        entry = entries[cve.cve_id]
+        score = float(cve.cvss_score) if cve.cvss_score is not None else None
+        if inactive(cve.cve_status) or (
+            entry["event"] == "score"
+            and (not updates or score is None or score == entry.get("before"))
+        ):
+            continue
+        fresh[cve.cve_id] = {**entry, "score": score}
+    post.payload = {**post.payload, "entries": fresh, "text": digest_text(fresh)}
+    return bool(fresh)

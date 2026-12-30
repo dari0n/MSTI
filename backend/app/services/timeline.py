@@ -130,7 +130,7 @@ async def get_timeline(db: AsyncSession, key: UUID, user_id: UUID, offset: int, 
     snap = VulnerabilitySnapshot
     prior = aliased(snap)
     # Compute the predecessor before slicing the page. Legacy rows have no known revision.
-    order = (snap.revision.asc().nulls_first(), snap.created_at, snap.id)
+    order = (snap.created_at, snap.revision.asc().nulls_first(), snap.id)
     window = (
         select(
             snap.id,

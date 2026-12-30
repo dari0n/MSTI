@@ -4,7 +4,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utcnow
-from app.models.intelligence import Source, SourceFetchHistory, Vulnerability
+from app.models.intelligence import CVERecord, Source, SourceFetchHistory, Vulnerability
+from app.services.evidence import INACTIVE
 from app.services.freshness import freshness
 
 
@@ -20,7 +21,11 @@ async def collection_report(db: AsyncSession, hours: int) -> dict:
     runs = {(sid, status): count for sid, status, count in counts}
     records = await db.execute(
         select(Vulnerability.record_type, func.count())
-        .where(Vulnerability.first_seen_at.between(since, now))
+        .outerjoin(Vulnerability.cve)
+        .where(
+            Vulnerability.first_seen_at.between(since, now),
+            func.upper(func.coalesce(CVERecord.cve_status, "")).not_in(INACTIVE),
+        )
         .group_by(Vulnerability.record_type)
     )
     totals = dict(records.all())

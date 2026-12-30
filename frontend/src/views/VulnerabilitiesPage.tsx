@@ -203,7 +203,8 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
 
   const shortcuts=detail?bulletinLinks(detail):[]
   const copy=bulletinText(detail??{})
-  const canPost=user?.permissions.includes('telegram:write')
+  const inactive=(value?:string|null)=>({REJECTED:"Отклонена",WITHDRAWN:"Отозвана",DUPLICATE:"Дубликат"} as Record<string,string>)[value?.toUpperCase()??""]
+  const canPost=!inactive(detail?.cve_status)&&user?.permissions.includes('telegram:write')
   return <div className="space-y-3">
     <nav data-tour="views" aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
       {(Object.keys(views) as FeedView[]).map(mode =>
@@ -251,7 +252,8 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
           <Star size={17} className={item.favorite ? 'fill-current text-amber-300' : ''} />
         </button><button type="button" onClick={() => openDetail(item)} className="mono text-left text-sm font-semibold text-primary hover:underline">{item.cve_id || item.advisory_id}</button>
         {previous.id===item.id&&<span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">Здесь остановились</span>}
-        {previous.asOf&&Date.parse(item.first_seen_at)>Date.parse(previous.asOf)&&<span className="text-xs text-primary">Новая</span>}
+        {inactive(item.cve_status)&&<span className="rounded border px-2 py-1 text-xs">{inactive(item.cve_status)}</span>}
+        {!inactive(item.cve_status)&&previous.asOf&&Date.parse(item.first_seen_at)>Date.parse(previous.asOf)&&<span className="text-xs text-primary">Впервые в MSTI</span>}
         {item.changed && <button className="rounded bg-amber-400/10 px-2 py-1 text-amber-300 hover:underline" onClick={() => openDetail(item, 'history')}>Что изменилось?</button>}</div>
         {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{lead.heading||lead.body}</p>}
         {!!item.possible_duplicates?.length && <details className="my-2 text-xs">
@@ -308,8 +310,8 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
               <p className="whitespace-pre-wrap text-sm leading-6">{copy.body || 'Описание не предоставлено источником.'}</p>}
           </div>
           {(detail.cve_status||detail.published_at) && <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
-            {detail.cve_status && <span>Статус · {detail.cve_status}</span>}
-            {detail.published_at && <span>Опубликовано · {formatDate(detail.published_at)}</span>}
+            {detail.cve_status && <span>Статус · {inactive(detail.cve_status)||detail.cve_status} {inactive(detail.cve_status)&&"· Публикация отключена"}</span>}
+            {detail.published_at && <span>Публикация источника · {formatDate(detail.published_at)}</span>}
           </div>}
           <TagEditor {...filter} id={detail.id} items={detail.tags ?? []} update={next => {
             setDetail(current => current?.id === detail.id ? { ...current, tags: next } : current)

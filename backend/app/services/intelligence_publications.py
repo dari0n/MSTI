@@ -1,5 +1,5 @@
 import re
-from datetime import UTC
+from datetime import UTC, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -27,6 +27,7 @@ from app.services.chats import (
     matches_vendor_product_filter,
     publishing_globally_enabled,
 )
+from app.services.evidence import inactive
 from app.services.hourly import DIRECT, PRIORITY, route_priority
 from app.services.post_template import render_template
 from app.services.references import publication_links
@@ -230,6 +231,7 @@ def vulnerability_alert_payload(
         "subject": cve.cve_id if cve else vulnerability.normalization_key,
         "vulnerability_id": str(vulnerability.id),
         "revision": vulnerability.version,
+        "score": float(cve.cvss_score) if cve and cve.cvss_score is not None else None,
         "severity": severity,
         "categories": vulnerability_categories(vulnerability),
         "matched_products": [
@@ -254,6 +256,8 @@ async def candidates(db: AsyncSession, vulnerability: Vulnerability, target: UUI
     if not await publishing_globally_enabled(db):
         return
     cve = vulnerability.cve
+    if cve and inactive(cve.cve_status):
+        return
     raw_score = cve.cvss_score if cve else None
     severity = cvss_severity(raw_score)
     categories = vulnerability_categories(vulnerability)
@@ -330,18 +334,27 @@ async def enqueue_vulnerability_notifications(
     target: UUID | None = None,
     actor: UUID | None = None,
     draft: str | None = None,
+    queued: dict | None = None,
+    refresh_only: bool = False,
 ) -> list[Publication]:
     created = []
+    if first_seen and not target and vulnerability.cve and vulnerability.cve.published_at:
+        date = vulnerability.cve.published_at
+        if (date if date.tzinfo else date.replace(tzinfo=UTC)) < utcnow() - timedelta(days=1):
+            return []
     automatic = first_seen and await auto_first_enabled(db)
     async for chat, payload, requires_review in candidates(db, vulnerability, target):
         pending = None
+        refreshing = (queued or {}).get(chat.id)
+        if refresh_only and not refreshing:
+            continue
         if payload.get("live_cve") and target is None:
             cve = vulnerability.cve
             if not cve or not CVE_ID_PATTERN.fullmatch(cve.cve_id):
                 continue
             score = float(cve.cvss_score) if payload["severity"] else None
             if not automatic:
-                if (
+                if not refreshing and (
                     not chat.settings.edit_updates
                     or score is None
                     or score == previous_score
@@ -366,7 +379,9 @@ async def enqueue_vulnerability_notifications(
                 )
             payload["event"] = (
                 "new"
-                if automatic or (pending and pending.payload.get("event") != "score")
+                if automatic
+                or (refreshing == "new")
+                or (pending and pending.payload.get("event") != "score")
                 else "score"
             )
             if payload["event"] == "score":
