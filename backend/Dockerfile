@@ -8,6 +8,8 @@ COPY pyproject.toml ./
 COPY app ./app
 ARG INSTALL_TARGET=.
 RUN pip install --no-cache-dir "$INSTALL_TARGET"
+ARG TELEGRAM_PROXY_SUPPORT=false
+RUN if [ "$TELEGRAM_PROXY_SUPPORT" = true ]; then pip install --no-cache-dir "aiohttp-socks==0.11.0"; fi
 COPY migrations ./migrations
 COPY alembic.ini ./
 

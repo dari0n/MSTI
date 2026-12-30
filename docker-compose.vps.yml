@@ -44,7 +44,13 @@ services:
     environment: *private
   publisher:
     logging: *logs
-    environment: *private
+    build:
+      context: ./backend
+      args:
+        TELEGRAM_PROXY_SUPPORT: "true"
+    environment:
+      <<: *private
+      MAILSEC_TELEGRAM_PROXY: ${VPS_TELEGRAM_PROXY:-}
   telegram-bot:
     logging: *logs
     environment:

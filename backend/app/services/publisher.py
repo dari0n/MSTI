@@ -2,7 +2,7 @@ import re
 from datetime import timedelta
 from uuid import UUID
 
-from aiogram import Bot
+from aiogram import Bot as Bot
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
@@ -28,6 +28,7 @@ from app.services.hourly import HOURLY, PRIORITY, refresh_digest
 from app.services.intelligence_publications import auto_first_enabled, candidates
 from app.services.signals import ALERT
 from app.services.telegram_schedule import DIGEST, queue_digests, schedule
+from app.services.telegram_transport import delivery_bot
 
 logger = get_logger(__name__)
 
@@ -220,7 +221,7 @@ async def deliver_publication(
         if not settings.telegram_bot_token and active_bot is None:
             raise RuntimeError("MAILSEC_TELEGRAM_BOT_TOKEN is not configured")
         if active_bot is None:
-            active_bot = Bot(token=settings.telegram_bot_token)
+            active_bot = delivery_bot(settings)
         text = publication.payload["text"]
         if (
             publication.kind == "VULNERABILITY_ALERT"

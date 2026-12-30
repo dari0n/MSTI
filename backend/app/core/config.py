@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = Field(default=8, ge=1, le=168)
     pre_mfa_session_ttl_minutes: int = Field(default=10, ge=2, le=60)
     telegram_bot_token: str | None = None
+    telegram_proxy: str = Field(default="", repr=False, exclude=True)
     telegram_polling: bool = False
     telegram_webhook_secret: str | None = None
     telegram_api_base: str = "https://api.telegram.org"
