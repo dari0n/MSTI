@@ -20,3 +20,16 @@ export function bulletinText(item:{
   if(!b || a.startsWith(b))return {heading:'',body:title}
   return {heading:title,body:summary}
 }
+
+export function bulletinLinks(item:{cve_id:string|null;advisory_id:string|null;source_links?:{url:string}[]}) {
+  const links=new Map<string,string>()
+  if(item.cve_id){
+    links.set('CVE.org','https://www.cve.org/CVERecord?id='+encodeURIComponent(item.cve_id))
+    links.set('NVD','https://nvd.nist.gov/vuln/detail/'+encodeURIComponent(item.cve_id))
+  }
+  const id=item.advisory_id
+  if(id?.startsWith('GHSA-'))links.set('GitHub Advisory','https://github.com/advisories/'+encodeURIComponent(id))
+  if(id?.startsWith('RHSA-'))links.set('Red Hat Advisory','https://access.redhat.com/errata/'+encodeURIComponent(id))
+  const existing=new Set(item.source_links?.map(link=>link.url.replace(/\/$/,'')))
+  return [...links].filter(([,href])=>!existing.has(href))
+}

@@ -26,7 +26,16 @@ export async function mockNews(page) {
       daily:days.map((_,i)=>i===29?[13,1]:[34,0])}]})
     if(path.endsWith('/moderation'))return reply({items:[review],total:1})
     if(path.endsWith('/moderation/abc'))return reply(review)
-    if(path.endsWith('/vulnerabilities'))return reply({items:[item],total:1,limit:50,offset:0})
+    if(path.endsWith('/vulnerabilities')){
+      const offset=Number(new URL(req.url()).searchParams.get('offset'))
+      const items=Array.from({length:3},(_,i)=>i+offset===0 ? item : {
+        ...item,id:'other-'+(offset+i),cve_id:'CVE-2099-'+(4567+offset+i),
+        title:i===1?'Проверка прав доступа в почтовом клиенте':'Обновление сервера сообщений',
+        sources:['NVD'],cvss_score:i===1?7.1:null,cvss_vector:null,
+        published_at:'2026-12-28T10:00:00Z',first_seen_at:'2026-12-29T10:00:00Z'
+      })
+      return reply({items,total:103,limit:50,offset})
+    }
     if(path.endsWith('/timeline'))return reply({items:[],version:3})
     if(path.endsWith('/lifecycle'))return reply(['Обнаружено','Изменилась оценка CVSS · 5 → 9.8'].map((label,i)=>({at:'2026-12-29T0'+i+':00:00Z',source:'Example',label,gap_seconds:i*3600})))
     if(path.endsWith(item.id))return reply(item)

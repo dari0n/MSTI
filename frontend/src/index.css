@@ -421,3 +421,20 @@ html {scrollbar-gutter:stable}
   .personal-settings select {min-width:0;max-width:100%}
   .personal-settings input[aria-label="Название тега"] {width:100%}
 }
+
+.feed-list {scroll-margin-top:5rem}
+.feed-list form button:disabled {opacity:.45}
+.feed-list td[data-col=entry] p {max-inline-size:86ch}
+.feed-compact td[data-col=entry] p {-webkit-line-clamp:1}
+#bulletin-card {border:0;padding-top:0}
+[data-feed-card] .bulletin-part {line-height:1.5}
+@container (min-width:920px) and (max-width:1190px) {
+  .feed-list tbody tr {grid-template-columns:48px minmax(0,1fr) 100px 150px 135px;align-items:center;column-gap:.85rem}
+  .feed-list tbody td[data-col=entry] {grid-column:2;grid-row:1/3;align-self:center}
+  .feed-list tbody td:first-child {grid-row:1/3;align-self:center}
+  .feed-list tbody td[data-col=cvss] {grid-column:3!important;grid-row:1}
+  .feed-list tbody td[data-col=sources] {grid-column:3!important;grid-row:2}
+  .feed-list tbody td[data-col=published] {grid-column:4!important;grid-row:1}
+  .feed-list tbody td[data-col=seen] {grid-column:4!important;grid-row:2}
+  .feed-list tbody td[data-col=open] {grid-column:5!important;grid-row:1/3;align-self:center}
+}

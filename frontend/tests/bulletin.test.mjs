@@ -13,3 +13,9 @@ test('keep useful headlines and single-field advisories',()=>{
   assert.equal(bulletinText({title:'Only title'}).body,'Only title')
   assert.equal(bulletinText({cve_id:'CVE-2099-1234',title:'CVE-2099-12345: other'}).body,'CVE-2099-12345: other')
 })
+
+test('reference shortcuts do not duplicate the primary source',async()=>{
+  const {bulletinLinks}=await import('../src/lib/bulletin.ts')
+  const item={cve_id:'CVE-2099-1234',advisory_id:'GHSA-abcd',source_links:[{url:'https://nvd.nist.gov/vuln/detail/CVE-2099-1234/'}]}
+  assert.deepEqual(bulletinLinks(item).map(([label])=>label),['CVE.org','GitHub Advisory'])
+})

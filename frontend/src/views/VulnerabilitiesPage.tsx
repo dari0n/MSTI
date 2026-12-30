@@ -1,6 +1,7 @@
 'use client'
 
-import { bulletinText } from '@/lib/bulletin'
+import { FeedPager } from '@/components/FeedPager'
+import { bulletinLinks, bulletinText } from '@/lib/bulletin'
 import { RiskScore } from '@/components/Risk'
 import { SourceLinks } from '@/components/SourceLinks'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -101,6 +102,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         setActive(previous.id)
         requestAnimationFrame(()=>document.getElementById('entry-'+previous.id)?.scrollIntoView({block:'center'}))
       }
+      return data
     } catch (err) { if(seq===requestId.current)setError(errorMessage(err)) }
     finally { if(seq===requestId.current)setLoading(false) }
   }, [search, view, tags, previous, prefs.size,remember])
@@ -169,6 +171,11 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       document.getElementById('entry-'+item.id)?.scrollIntoView({block:'nearest'})
     }
   }
+  async function goPage(offset:number){
+    if(loading||saving||selected.length)return
+    const page=await load(Math.max(0,offset))
+    if(page)requestAnimationFrame(()=>document.querySelector('.feed-list')?.scrollIntoView({block:'start'}))
+  }
   function newest(){
     window.scrollTo(0,0)
     void load(0,false,true)
@@ -194,9 +201,10 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
     return ()=>window.removeEventListener('keydown',press)
   })
 
+  const shortcuts=detail?bulletinLinks(detail):[]
   const copy=bulletinText(detail??{})
   const canPost=user?.permissions.includes('telegram:write')
-  return <div className="space-y-5">
+  return <div className="space-y-3">
     <nav data-tour="views" aria-label="Фильтры ленты" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1 sm:w-fit">
       {(Object.keys(views) as FeedView[]).map(mode =>
         <Link key={mode} aria-current={view === mode ? 'page' : undefined}
@@ -229,13 +237,13 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
       </>}
 
     </div>
-    {!!selected.length&&<BulkBar key={selected.join(',')} items={feed.items.filter(i=>selected.includes(i.id))} busy={saving||loading} lock={setSaving} clear={()=>setSelected([])} reload={()=>load(feed.offset)} />}
+    {!!selected.length&&<BulkBar key={selected.join(',')} items={feed.items.filter(i=>selected.includes(i.id))} busy={saving||loading} lock={setSaving} clear={()=>setSelected([])} reload={async()=>{await load(feed.offset)}} />}
     <section className={'feed-list panel overflow-hidden '+(prefs.compact?'feed-compact':'')}>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4"><div><h2 data-tour="feed" className="text-sm font-semibold">Лента уязвимостей</h2><p className="mt-1 hidden text-xs text-muted-foreground sm:block">Откройте запись, чтобы увидеть версии и ссылки на источники</p></div><span className="mono shrink-0 rounded-md bg-secondary px-2 py-1 text-xs"><span className="sr-only">Всего записей · </span>{feed.total}</span></div>
+      <FeedPager {...feed} locked={loading||saving||!!selected.length} go={goPage}/>
       {loading && feed.items.length === 0 ? <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-16" />)}</div> : feed.items.length === 0 ? <div className="px-5 py-16 text-center"><Bug className="mx-auto mb-4 h-10 w-10 text-muted-foreground" strokeWidth={1.3} /><h3 className="text-sm font-semibold">{search || tags.length ? 'Уязвимости не найдены' : view === 'favorites' ? 'В избранном пока пусто' : view === 'changed' ? 'Новых изменений нет' : 'Данные ещё не собраны'}</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-muted-foreground">{tags.length ? 'Снимите один или несколько тегов.' : search ? 'Измените поисковый запрос.' : view !== 'all' ? 'Поставьте звезду рядом с записью в общей ленте. Здесь можно отслеживать обновления.' : 'Подключите источник и запустите сбор. Здесь появятся реальные CVE без дубликатов.'}</p>{search && <Button variant="outline" size="sm" className="mt-5" onClick={() => { setQuery(''); router.push(feedUrl(view, '', tags)) }}>Сбросить поиск</Button>}</div> : <div className="overflow-x-auto"><table className="table-fixed text-left text-xs" style={{minWidth:'100%',width:columns.reduce((n,k)=>n+layout.widths[k],56)}}>
         <colgroup><col style={{width:56}}/>{columns.map(k=><col key={k} style={{width:layout.widths[k]}}/>)}</colgroup><thead className="border-b border-border bg-secondary/20 text-muted-foreground"><tr><th><label className="select-hit"><input type="checkbox" aria-label="Выбрать страницу" disabled={loading||saving}
         checked={selected.length===feed.items.length} ref={node=>{if(node)node.indeterminate=selected.length>0&&selected.length<feed.items.length}}
-        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /><span>Выбрать страницу</span></label></th>{columns.map(k=><th key={k} className="px-3 py-3 font-medium">{titles[k]}</th>)}</tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const cells={entry:<><div className="flex flex-wrap items-center gap-2">
+        onChange={e=>setSelected(e.target.checked?feed.items.map(i=>i.id):[])} /><span>Выбрать страницу</span></label></th>{columns.map(k=><th key={k} className="px-3 py-3 font-medium">{titles[k]}</th>)}</tr></thead><tbody className="divide-y divide-border">{feed.items.map((item) => { const lead=bulletinText(item); const cells={entry:<><div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-pressed={item.favorite} disabled={saving || loading || !!selected.length}
           aria-label={`${item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'} ${item.cve_id || item.advisory_id}`}
           title={item.favorite ? 'Убрать из избранного' : 'Добавить в избранное'}
@@ -245,7 +253,7 @@ export default function VulnerabilitiesPage({ initialQuery = '', view = 'all', t
         {previous.id===item.id&&<span className="rounded bg-primary/10 px-2 py-1 text-xs text-primary">Здесь остановились</span>}
         {previous.asOf&&Date.parse(item.first_seen_at)>Date.parse(previous.asOf)&&<span className="text-xs text-primary">Новая</span>}
         {item.changed && <button className="rounded bg-amber-400/10 px-2 py-1 text-amber-300 hover:underline" onClick={() => openDetail(item, 'history')}>Что изменилось?</button>}</div>
-        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{bulletinText(item).body}</p>}
+        {item.changed && <button type="button" disabled={saving || loading || !!selected.length} onClick={() => favorite(item, true)} className="my-1 text-xs text-primary hover:underline">Отметить проверенным</button>}{prefs.summaries&&<p className="mt-1 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{lead.heading||lead.body}</p>}
         {!!item.possible_duplicates?.length && <details className="my-2 text-xs">
           <summary className="cursor-pointer text-amber-300">Возможный дубль · общая ссылка</summary>
           <div className="mt-2 flex flex-wrap gap-2">{item.possible_duplicates.map(id=><Link key={id} href={feedUrl('all',id)} className="text-primary hover:underline">{id}</Link>)}</div>
@@ -259,8 +267,8 @@ seen:<>{formatDate(item.first_seen_at)}</>,
 open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Открыть<ArrowRight className="ml-1 h-3.5 w-3.5" /></Button></>}; return <tr id={'entry-'+item.id} key={item.id} aria-current={item.id===active?'true':undefined}
         className={active===item.id?'marked-entry':selected.includes(item.id)?'bg-secondary':'hover:bg-secondary/30'}>
         <td><label className="select-hit"><input type="checkbox" aria-label={'Выбрать '+(item.cve_id||item.advisory_id)}
-          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></label></td>{columns.map(k=><td data-col={k} data-label={titles[k]} key={k} className="px-3 py-4 [overflow-wrap:anywhere]">{cells[k]}</td>)}</tr>})}</tbody></table></div>}
-      {feed.total > feed.limit && <div className="flex flex-wrap gap-2 items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading || saving || !!selected.length} onClick={() => load(Math.max(0, feed.offset - feed.limit))}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading || saving || !!selected.length} onClick={() => load(feed.offset + feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
+          checked={selected.includes(item.id)} disabled={loading||saving} onChange={()=>toggle(item.id)} /></label></td>{columns.map(k=><td data-col={k} data-label={titles[k]} key={k} className="px-3 py-2 [overflow-wrap:anywhere]">{cells[k]}</td>)}</tr>})}</tbody></table></div>}
+      {feed.total > feed.limit && <div className="flex flex-wrap gap-2 items-center justify-between border-t border-border p-4"><Button size="sm" variant="outline" disabled={feed.offset === 0 || loading || saving || !!selected.length} onClick={() => goPage(feed.offset-feed.limit)}><ArrowLeft className="mr-2 h-4 w-4" />Назад</Button><span className="text-xs text-muted-foreground">{feed.offset + 1}–{Math.min(feed.offset + feed.limit, feed.total)} из {feed.total}</span><Button size="sm" variant="outline" disabled={feed.offset + feed.limit >= feed.total || loading || saving || !!selected.length} onClick={() => goPage(feed.offset+feed.limit)}>Далее<ArrowRight className="ml-2 h-4 w-4" /></Button></div>}
     </section>
     {detailLoading && <div className="fixed bottom-5 right-5 rounded-md border border-border bg-card p-3 shadow-lg"><LoaderCircle className="h-5 w-5 animate-spin text-primary" /></div>}
     <Dialog modal={!prefs.panel||!desktop} open={Boolean(detail)} onOpenChange={open=>{
@@ -281,6 +289,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
+          {current>=0 && <span className="text-xs tabular-nums text-muted-foreground">{feed.offset+current+1} из {feed.total}</span>}
           <Button size="sm" variant="outline" disabled={current<=0||detailLoading} onClick={()=>move(-1)}>← Предыдущая</Button>
           <Button size="sm" variant="outline" disabled={current<0||current>=feed.items.length-1||detailLoading} onClick={()=>move(1)}>Следующая →</Button>
           <Button size="sm" variant="ghost" className="ml-auto text-primary" onClick={()=>copyIds([detail])}>Копировать ID</Button>
@@ -292,7 +301,7 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
           })}
         </nav>
         <section id="bulletin-card" className="bulletin-part space-y-4">
-          <h3>Карточка</h3>
+          <h3 className="sr-only">Карточка</h3>
           <VulnerabilityContext detail={detail} />
           <div className="space-y-2">
             {/[A-Za-z]{3,}/.test(copy.body) ? <Translation text={copy.body}/> :
@@ -306,9 +315,13 @@ open:<><Button size="sm" variant="ghost" onClick={() => openDetail(item)}>Отк
             setDetail(current => current?.id === detail.id ? { ...current, tags: next } : current)
             void load(feed.offset)
           }} />
-          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <div><div className="field-label">CVSS vector</div><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></div>}
-          <div className="flex flex-wrap gap-4">{detail.cve_id && <><a href={`https://www.cve.org/CVERecord?id=${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть CVE.org<ExternalLink className="ml-1 h-3.5 w-3.5" /></a><a href={`https://nvd.nist.gov/vuln/detail/${detail.cve_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть NVD<ExternalLink className="ml-1 h-3.5 w-3.5" /></a></>}{detail.advisory_id?.startsWith('GHSA-') && <a href={`https://github.com/advisories/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть GitHub Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}{detail.advisory_id?.startsWith('RHSA-') && <a href={`https://access.redhat.com/errata/${detail.advisory_id}`} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">Открыть Red Hat Advisory<ExternalLink className="ml-1 h-3.5 w-3.5" /></a>}</div>
-          <section className="space-y-2"><h3 className="field-label">Первоисточники</h3><SourceLinks links={detail.source_links} kinds={detail.sources} /></section>
+          {detail.categories.length > 0 && <div><div className="field-label">Категории</div><div className="flex flex-wrap gap-2">{detail.categories.map((category) => <span key={category} className="mono rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] text-primary">{category}</span>)}</div></div>}{detail.cvss_vector && <details><summary className="cursor-pointer py-2 text-sm text-primary">Вектор CVSS</summary><code className="block break-all rounded-md bg-card p-3 text-xs">{detail.cvss_vector}</code></details>}
+          <section className="space-y-2">
+            <h3 className="field-label">Первоисточники</h3>
+            <SourceLinks links={detail.source_links} kinds={detail.sources} />
+            {shortcuts.length>0 && <div className="flex flex-wrap gap-4">{shortcuts.map(([name,url])=>
+              <a key={name} href={url} target="_blank" rel="noreferrer" className="inline-flex items-center text-xs text-primary hover:underline">{name}<ExternalLink className="ml-1 size-3"/></a>)}</div>}
+          </section>
         </section>
         <section id="bulletin-life" className="bulletin-part">
           <h3>События</h3>
