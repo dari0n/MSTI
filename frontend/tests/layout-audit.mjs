@@ -28,15 +28,22 @@ export function inspectLayout(root) {
         problems.add('overlap: '+name(el)+' / '+name(other))
     }
   }
-  const ctx = document.createElement('canvas').getContext('2d')
+  const probe = document.createElement('span')
+  probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;white-space:pre;width:max-content'
+  document.body.append(probe)
   for (const input of root.querySelectorAll('input[placeholder]')) {
     if (!visible(input) || input.value) continue
     const style = getComputedStyle(input)
-    ctx.font = style.fontSize+' '+style.fontFamily
+    const placeholder = getComputedStyle(input,'::placeholder')
+    probe.style.font = placeholder.font || style.font
+    probe.style.letterSpacing = placeholder.letterSpacing
+    probe.textContent = input.placeholder
     const available = input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
-    if (ctx.measureText(input.placeholder).width>available+tolerance)
-      problems.add('placeholder: '+name(input)+' / '+input.placeholder)
+    const width = probe.getBoundingClientRect().width
+    if (width>available+tolerance)
+      problems.add('placeholder: '+name(input)+' / '+input.placeholder+' ('+width+'/'+available+')')
   }
+  probe.remove()
   for (const button of root.querySelectorAll('.review-actions button')) {
     if (!visible(button)) continue
     const range = document.createRange()
